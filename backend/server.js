@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import morgan from "morgan";
 import dotenv from "dotenv";
+import mongoose from "mongoose";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
@@ -104,12 +105,12 @@ import { handleRealtimeStream } from "./utils/realtime.js";
 // Ensure DB connection is initialized on Vercel serverless requests
 app.use(async (req, res, next) => {
   if (process.env.VERCEL) {
-    if (mongoose.connection.readyState !== 1) {
-      try {
+    try {
+      if (mongoose && mongoose.connection && mongoose.connection.readyState !== 1) {
         await connectDB();
-      } catch (e) {
-        console.warn("Vercel DB connection notice:", e.message);
       }
+    } catch (e) {
+      console.warn("Vercel DB connection notice:", e.message);
     }
   }
   next();
