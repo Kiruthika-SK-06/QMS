@@ -10,6 +10,7 @@ const getMongoUri = (customUri) => {
 let isConnected = false;
 let activeUri = getMongoUri();
 let memoryServerInstance = null;
+let connectingPromise = null;
 
 // Ensure queries fail fast rather than hanging indefinitely when disconnected on Vercel
 if (process.env.VERCEL) {
@@ -35,34 +36,77 @@ mongoose.connection.on("error", (err) => {
 export const connectDB = async (customUri = null) => {
   const uri = getMongoUri(customUri);
 
+  // If already connected, return immediately
   if (mongoose.connection.readyState === 1) {
     isConnected = true;
     return true;
   }
 
-  // 1. First attempt: connect to standalone host or cloud MongoDB
-  try {
-    const connectPromise = mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 4000,
-      connectTimeoutMS: 4000
+  // If an existing connection attempt is in progress, await it
+  if (connectingPromise) {
+    try {
+      const res = await connectingPromise;
+      if (res && mongoose.connection.readyState === 1) {
+        isConnected = true;
+        return true;
+      }
+    } catch { }
+  }
+
+  // If Mongoose is already connecting (readyState === 2), wait for completion
+  if (mongoose.connection.readyState === 2) {
+    const connected = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(mongoose.connection.readyState === 1), 6000);
+      mongoose.connection.once("connected", () => {
+        clearTimeout(timer);
+        resolve(true);
+      });
+      mongoose.connection.once("error", () => {
+        clearTimeout(timer);
+        resolve(false);
+      });
     });
+    if (connected) {
+      isConnected = true;
+      return true;
+    }
+  }
 
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("Database connection timed out after 4000ms")), 4000)
-    );
+  connectingPromise = (async () => {
+    const isVercel = !!process.env.VERCEL;
+    const maxAttempts = isVercel ? 2 : 3;
+    const timeoutMs = isVercel ? 4500 : 8000;
 
-    const conn = await Promise.race([connectPromise, timeoutPromise]);
+    // 1. Attempt connection with retry (handles cloud serverless cold start / TLS alerts)
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        if (mongoose.connection.readyState === 1) return true;
 
-    isConnected = true;
-    activeUri = uri;
-    console.log(`\n🍃 MongoDB Connected: ${conn.connection.host}/${conn.connection.name}`);
-    return true;
-  } catch (error) {
-    console.warn(`⚠️  Could not connect to MongoDB at ${uri} (${error.message}).`);
+        const conn = await mongoose.connect(uri, {
+          serverSelectionTimeoutMS: timeoutMs,
+          connectTimeoutMS: timeoutMs,
+          socketTimeoutMS: 45000,
+          maxPoolSize: 10,
+          minPoolSize: 1,
+          retryWrites: true,
+          w: "majority"
+        });
+
+        isConnected = true;
+        activeUri = uri;
+        console.log(`\n🍃 MongoDB Connected: ${conn.connection.host}/${conn.connection.name}`);
+        return true;
+      } catch (error) {
+        console.warn(`⚠️  MongoDB connection attempt ${attempt}/${maxAttempts} failed: ${error.message}`);
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
+    }
 
     // In Vercel serverless environment, embedded memory server cannot run
     if (process.env.VERCEL) {
-      console.warn("⚠️  Running on Vercel: Please verify MONGODB_URI and ensure MongoDB Atlas Network Access allows 0.0.0.0/0.");
+      console.warn("⚠️  Running on Vercel: MongoDB Atlas cloud connection could not be established after retries.");
       isConnected = false;
       return false;
     }
@@ -85,6 +129,15 @@ export const connectDB = async (customUri = null) => {
       console.error(`❌ Failed to start embedded MongoDB instance: ${memErr.message}`);
       return false;
     }
+  })();
+
+  try {
+    const res = await connectingPromise;
+    connectingPromise = null;
+    return !!res;
+  } catch {
+    connectingPromise = null;
+    return false;
   }
 };
 

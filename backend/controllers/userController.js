@@ -7,6 +7,7 @@ import { AuthAudit } from "../models/AuthAudit.js";
 import { Activity } from "../models/Activity.js";
 import { sendInvitationOtpEmail } from "../utils/emailService.js";
 import { normalizeRole } from "../middleware/authMiddleware.js";
+import { connectDB } from "../config/db.js";
 
 const ROLE_METADATA = {
   owner: {
@@ -55,12 +56,22 @@ const sanitizeUser = (user) => {
   return obj;
 };
 
-const ensureDB = (res) => {
+const ensureDB = async (res) => {
+  if (mongoose.connection.readyState === 1) return true;
+  try {
+    const ok = await connectDB();
+    if (ok && mongoose.connection.readyState === 1) return true;
+  } catch (err) {
+    console.warn("userController ensureDB connection attempt error:", err.message);
+  }
+
   if (mongoose.connection.readyState !== 1) {
-    res.status(503).json({
-      success: false,
-      message: "Database service unavailable. Please ensure MongoDB is running."
-    });
+    if (res) {
+      res.status(503).json({
+        success: false,
+        message: "Database service is warming up. Please try again in a few seconds."
+      });
+    }
     return false;
   }
   return true;
@@ -72,7 +83,7 @@ const ensureDB = (res) => {
  */
 export const getAllUsers = async (req, res) => {
   try {
-    if (!ensureDB(res)) return;
+    if (!(await ensureDB(res))) return;
 
     const { role, department, status, search, sort } = req.query;
     const filter = {};
@@ -120,7 +131,7 @@ export const getAllUsers = async (req, res) => {
  */
 export const getUserById = async (req, res) => {
   try {
-    if (!ensureDB(res)) return;
+    if (!(await ensureDB(res))) return;
 
     const user = await User.findOne(
       { $or: [{ id: req.params.id }, { employeeId: req.params.id }] },
@@ -148,7 +159,7 @@ export const getUserById = async (req, res) => {
  */
 export const createUser = async (req, res) => {
   try {
-    if (!ensureDB(res)) return;
+    if (!(await ensureDB(res))) return;
 
     const { name, email, employeeId, role, department, designation } = req.body;
 
@@ -296,7 +307,7 @@ export const createUser = async (req, res) => {
  */
 export const updateUser = async (req, res) => {
   try {
-    if (!ensureDB(res)) return;
+    if (!(await ensureDB(res))) return;
 
     const user = await User.findOne({
       $or: [{ id: req.params.id }, { employeeId: req.params.id }]
@@ -349,7 +360,7 @@ export const updateUser = async (req, res) => {
  */
 export const toggleUserStatus = async (req, res) => {
   try {
-    if (!ensureDB(res)) return;
+    if (!(await ensureDB(res))) return;
 
     const user = await User.findOne({
       $or: [{ id: req.params.id }, { employeeId: req.params.id }]
@@ -397,7 +408,7 @@ export const toggleUserStatus = async (req, res) => {
  */
 export const deleteUser = async (req, res) => {
   try {
-    if (!ensureDB(res)) return;
+    if (!(await ensureDB(res))) return;
 
     const user = await User.findOne({
       $or: [{ id: req.params.id }, { employeeId: req.params.id }]
