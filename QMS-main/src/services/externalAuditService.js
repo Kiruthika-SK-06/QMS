@@ -1,4 +1,5 @@
 // Frontend service for External Quality Audit (ISO 9001:2015) with cross-tab real-time sync and localStorage persistence
+import { initialExternalAuditList } from "../data/mockData";
 // Exact 5-Step Workflow:
 // 1. External Auditor schedules and emails schedule to QMS Coordinator only.
 // 2. QMS Coordinator shares scheduled meeting to all: Trust Head, Course Coord, and Internal Auditor.
@@ -67,7 +68,7 @@ export function getStoredExternalAudits() {
   } catch (e) {
     console.warn("Error reading qms_external_audits from localStorage", e);
   }
-  return [];
+  return sortExternalAudits(initialExternalAuditList || []);
 }
 
 export function saveStoredExternalAudits(audits) {

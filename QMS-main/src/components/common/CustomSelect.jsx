@@ -152,7 +152,7 @@ export default function CustomSelect({
           padding: "0 14px",
           borderRadius: "8px",
           background: "#ffffff",
-          border: open ? "1.5px solid #0C1979" : "1px solid #DCE2F5",
+          border: open ? "1.5px solid #0C1979" : "1.5px solid #7B91E3",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",

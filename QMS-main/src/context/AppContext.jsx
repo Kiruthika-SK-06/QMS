@@ -14,6 +14,18 @@ import {
   saveStoredExternalAudits,
   sortExternalAudits
 } from "../services/externalAuditService";
+import {
+  initialDocuments,
+  initialTasks,
+  initialNotifications,
+  processes as initialProcesses,
+  employees as initialEmployees,
+  initialUsersList,
+  initialMRMList,
+  initialAuditList,
+  initialExternalAuditList,
+  activities as initialActivities
+} from "../data/mockData";
 
 const roles = {
   Head: "Trust Head",
@@ -71,16 +83,25 @@ export function AppProvider({ children }) {
   });
 
   const [token, setToken] = useState(() => localStorage.getItem("qms_token") || null);
-  const [documents, setDocuments] = useState([]);
-  const [tasks, setTasks] = useState([]);
-  const [notifications, setNotifications] = useState([]);
-  const [processes, setProcesses] = useState([]);
-  const [employees, setEmployees] = useState([]);
-  const [usersList, setUsersList] = useState([]);
-  const [mrmList, setMrmList] = useState(() => sortMRMs(getStoredMRMs()));
-  const [auditList, setAuditList] = useState(() => sortAudits(getStoredAudits()));
-  const [externalAuditList, setExternalAuditList] = useState(() => sortExternalAudits(getStoredExternalAudits()));
-  const [activities, setActivities] = useState([]);
+  const [documents, setDocuments] = useState(() => initialDocuments || []);
+  const [tasks, setTasks] = useState(() => initialTasks || []);
+  const [notifications, setNotifications] = useState(() => initialNotifications || []);
+  const [processes, setProcesses] = useState(() => initialProcesses || []);
+  const [employees, setEmployees] = useState(() => initialEmployees || []);
+  const [usersList, setUsersList] = useState(() => initialUsersList || []);
+  const [mrmList, setMrmList] = useState(() => {
+    const stored = getStoredMRMs();
+    return stored && stored.length > 0 ? sortMRMs(stored) : sortMRMs(initialMRMList || []);
+  });
+  const [auditList, setAuditList] = useState(() => {
+    const stored = getStoredAudits();
+    return stored && stored.length > 0 ? sortAudits(stored) : sortAudits(initialAuditList || []);
+  });
+  const [externalAuditList, setExternalAuditList] = useState(() => {
+    const stored = getStoredExternalAudits();
+    return stored && stored.length > 0 ? sortExternalAudits(stored) : sortExternalAudits(initialExternalAuditList || []);
+  });
+  const [activities, setActivities] = useState(() => initialActivities || []);
   const [headOverview, setHeadOverview] = useState(null);
   const [dashboardStats, setDashboardStats] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -105,37 +126,37 @@ export function AppProvider({ children }) {
         dashboardService.getStats()
       ]);
 
-      if (docs.status === "fulfilled" && Array.isArray(docs.value)) {
+      if (docs.status === "fulfilled" && Array.isArray(docs.value) && docs.value.length > 0) {
         setDocuments(docs.value);
       }
-      if (tsks.status === "fulfilled" && Array.isArray(tsks.value)) {
+      if (tsks.status === "fulfilled" && Array.isArray(tsks.value) && tsks.value.length > 0) {
         setTasks(tsks.value);
       }
-      if (notifs.status === "fulfilled" && Array.isArray(notifs.value?.notifications)) {
+      if (notifs.status === "fulfilled" && Array.isArray(notifs.value?.notifications) && notifs.value.notifications.length > 0) {
         setNotifications(notifs.value.notifications);
       }
-      if (procs.status === "fulfilled" && Array.isArray(procs.value)) {
+      if (procs.status === "fulfilled" && Array.isArray(procs.value) && procs.value.length > 0) {
         setProcesses(procs.value);
       }
-      if (emps.status === "fulfilled" && Array.isArray(emps.value)) {
+      if (emps.status === "fulfilled" && Array.isArray(emps.value) && emps.value.length > 0) {
         setEmployees(emps.value);
       }
-      if (acts.status === "fulfilled" && Array.isArray(acts.value)) {
+      if (acts.status === "fulfilled" && Array.isArray(acts.value) && acts.value.length > 0) {
         setActivities(acts.value);
       }
       if (headData.status === "fulfilled" && headData.value) {
         setHeadOverview(headData.value);
       }
-      if (liveUsers.status === "fulfilled" && Array.isArray(liveUsers.value)) {
+      if (liveUsers.status === "fulfilled" && Array.isArray(liveUsers.value) && liveUsers.value.length > 0) {
         setUsersList(liveUsers.value);
       }
-      if (liveMRMs.status === "fulfilled" && Array.isArray(liveMRMs.value)) {
+      if (liveMRMs.status === "fulfilled" && Array.isArray(liveMRMs.value) && liveMRMs.value.length > 0) {
         setMrmList(sortMRMs(liveMRMs.value));
       }
-      if (liveAudits.status === "fulfilled" && Array.isArray(liveAudits.value)) {
+      if (liveAudits.status === "fulfilled" && Array.isArray(liveAudits.value) && liveAudits.value.length > 0) {
         setAuditList(sortAudits(liveAudits.value));
       }
-      if (liveExternalAudits.status === "fulfilled" && Array.isArray(liveExternalAudits.value)) {
+      if (liveExternalAudits.status === "fulfilled" && Array.isArray(liveExternalAudits.value) && liveExternalAudits.value.length > 0) {
         setExternalAuditList(sortExternalAudits(liveExternalAudits.value));
       }
       if (statsData.status === "fulfilled" && statsData.value) {

@@ -1,4 +1,5 @@
 // Frontend service for Management Review Meeting (MRM) API with cross-tab real-time sync and localStorage persistence
+import { initialMRMList } from "../data/mockData";
 
 const API_BASE = "/api/mrm";
 
@@ -71,7 +72,7 @@ export function getStoredMRMs() {
   } catch (e) {
     console.warn("Error reading qms_mrms from localStorage", e);
   }
-  return [];
+  return sortMRMs(initialMRMList || []);
 }
 
 // Helper to save MRMs and broadcast to other open tabs
@@ -144,7 +145,7 @@ export const mrmService = {
 
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2500);
+      const timer = setTimeout(() => controller.abort(), 6000);
       const res = await fetch(API_BASE, {
         headers: {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),

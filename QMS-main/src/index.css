@@ -2353,7 +2353,7 @@ input,
 select,
 textarea {
   width: 100%;
-  border: 1px solid #DCE2F5;
+  border: 1.5px solid #7B91E3;
   border-radius: var(--radius-sm);
   outline: 0;
   padding: 10px 13px;
@@ -2367,8 +2367,15 @@ textarea {
 input:hover,
 select:hover,
 textarea:hover {
-  border-color: #C4CCEF;
+  border-color: #384FB8;
   background: #F8F9FE;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: #0C1979;
+  box-shadow: 0 0 0 2px rgba(12, 25, 121, 0.20);
 }
 
 textarea {
@@ -4871,7 +4878,7 @@ table th {
   padding: 0 14px;
   border-radius: 8px !important;
   background: #ffffff !important;
-  border: 1px solid #DCE2F5 !important;
+  border: 1.5px solid #7B91E3 !important;
   display: flex !important;
   align-items: center !important;
   justify-content: space-between !important;
@@ -4882,6 +4889,10 @@ table th {
   cursor: pointer !important;
   outline: none !important;
   transition: all 0.18s ease !important;
+}
+
+.custom-select-trigger:hover {
+  border-color: #384FB8 !important;
 }
 
 .custom-select-trigger:focus,

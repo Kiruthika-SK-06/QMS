@@ -1,4 +1,5 @@
 // Frontend service for Internal Quality Audit (IQA) API with cross-tab real-time sync and localStorage persistence
+import { initialAuditList } from "../data/mockData";
 
 const API_BASE = "/api/audit";
 
@@ -77,7 +78,7 @@ export function getStoredAudits() {
   } catch (e) {
     console.warn("Error reading qms_audits from localStorage", e);
   }
-  return [];
+  return sortAudits(initialAuditList || []);
 }
 
 // Helper to save audits and broadcast to other open tabs
@@ -145,7 +146,7 @@ export const auditService = {
     const cached = getStoredAudits();
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 800);
+      const timer = setTimeout(() => controller.abort(), 6000);
       const res = await fetch(API_BASE, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         signal: controller.signal
