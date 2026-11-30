@@ -183,18 +183,77 @@ export default function Documents() {
 
               <label>
                 Attach Document File (PDF, Word, Excel)
-                <input
-                  type="file"
-                  onChange={(e) => {
-                    const file = e.target.files[0] || null;
-                    setSelectedFile(file);
-                    if (file && !uploadForm.name) {
-                      setUploadForm({ ...uploadForm, name: file.name.replace(/\.[^/.]+$/, "") });
-                    }
+                <div
+                  style={{
+                    position: "relative",
+                    width: "100%",
+                    minHeight: "42px",
+                    height: "42px",
+                    border: "1.5px solid #7B91E3",
+                    borderRadius: "8px",
+                    background: "#ffffff",
+                    padding: "0 10px",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "10px",
+                    cursor: "pointer",
+                    boxSizing: "border-box"
                   }}
-                  accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg"
-                  style={{ padding: "8px 0" }}
-                />
+                  onClick={() => document.getElementById("document-file-input")?.click()}
+                >
+                  <input
+                    id="document-file-input"
+                    type="file"
+                    style={{ position: "absolute", opacity: 0, width: 0, height: 0, pointerEvents: "none" }}
+                    onChange={(e) => {
+                      const file = e.target.files[0] || null;
+                      setSelectedFile(file);
+                      if (file && !uploadForm.name) {
+                        setUploadForm({ ...uploadForm, name: file.name.replace(/\.[^/.]+$/, "") });
+                      }
+                    }}
+                    accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg"
+                  />
+                  <button
+                    type="button"
+                    style={{
+                      background: "#0C1979",
+                      color: "#ffffff",
+                      border: "none",
+                      borderRadius: "6px",
+                      padding: "6px 14px",
+                      fontSize: "12.5px",
+                      fontWeight: "600",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      cursor: "pointer",
+                      flexShrink: 0,
+                      transition: "background 0.18s ease"
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = "#384FB8")}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = "#0C1979")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      document.getElementById("document-file-input")?.click();
+                    }}
+                  >
+                    <Upload size={14} />
+                    <span>Choose File</span>
+                  </button>
+                  <span
+                    style={{
+                      fontSize: "13px",
+                      color: selectedFile ? "#050B3B" : "#64748b",
+                      fontWeight: selectedFile ? "600" : "400",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap"
+                    }}
+                  >
+                    {selectedFile ? `${selectedFile.name} (${(selectedFile.size / 1024).toFixed(1)} KB)` : "No file chosen"}
+                  </span>
+                </div>
               </label>
 
               <label>

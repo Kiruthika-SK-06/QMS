@@ -4,6 +4,7 @@ import { useApp } from "../context/AppContext";
 import PageIntro from "../components/common/PageIntro";
 import Detail from "../components/common/Detail";
 import StatusBadge from "../components/common/StatusBadge";
+import Modal from "../components/tasks/Modal";
 import { authService } from "../services/authService";
 
 const roles = {
@@ -17,6 +18,7 @@ const roles = {
 export default function Profile() {
   const { currentUser, logout } = useApp();
 
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -88,7 +90,7 @@ export default function Profile() {
         description="Your institutional identity, official role assignments, and security settings."
       />
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "20px" }}>
+      <div style={{ maxWidth: "680px" }}>
         {/* Profile Card */}
         <section className="panel profile-card" style={{ height: "fit-content" }}>
           <div className="large-avatar">{avatarInitials}</div>
@@ -107,7 +109,30 @@ export default function Profile() {
             <Detail label="Account Status" value={currentUser.status || "Active"} />
           </div>
 
-          <div style={{ marginTop: "24px", paddingTop: "16px", borderTop: "1px solid #e2e8f0" }}>
+          <div style={{ marginTop: "24px", paddingTop: "16px", borderTop: "1px solid #e2e8f0", display: "flex", flexDirection: "column", gap: "10px" }}>
+            <button
+              type="button"
+              className="primary-button btn-blue"
+              onClick={() => {
+                setShowPasswordModal(true);
+                setErrorMsg("");
+                setSuccessMsg("");
+              }}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                width: "100%",
+                justifyContent: "center",
+                padding: "10px 16px",
+                borderRadius: "8px",
+                fontWeight: "600"
+              }}
+            >
+              <KeyRound size={16} />
+              <span>Change Password</span>
+            </button>
+
             <button
               type="button"
               className="secondary-button"
@@ -127,235 +152,246 @@ export default function Profile() {
             </button>
           </div>
         </section>
-
-        {/* Change Password Card */}
-        <section className="panel" style={{ padding: "24px", height: "fit-content" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "16px" }}>
-            <div
-              style={{
-                width: "36px",
-                height: "36px",
-                borderRadius: "50%",
-                background: "#f0f4ff",
-                color: "#384FB8",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center"
-              }}
-            >
-              <KeyRound size={18} />
-            </div>
-            <div>
-              <h3 style={{ margin: 0, fontSize: "16px", fontWeight: "700", color: "#050B3B" }}>
-                Change Password
-              </h3>
-              <p style={{ margin: "2px 0 0 0", fontSize: "12px", color: "#64748b" }}>
-                Update your account password securely in MongoDB
-              </p>
-            </div>
-          </div>
-
-          {successMsg && (
-            <div
-              style={{
-                display: "flex",
-                alignItems: "flex-start",
-                gap: "8px",
-                padding: "10px 14px",
-                background: "#f0fdf4",
-                border: "1px solid #bbf7d0",
-                borderRadius: "6px",
-                color: "#166534",
-                fontSize: "13px",
-                marginBottom: "16px",
-                lineHeight: "1.4"
-              }}
-            >
-              <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: "2px" }} />
-              <span>{successMsg}</span>
-            </div>
-          )}
-
-          {errorMsg && (
-            <div
-              style={{
-                display: "flex",
-                alignItems: "flex-start",
-                gap: "8px",
-                padding: "10px 14px",
-                background: "#fef2f2",
-                border: "1px solid #fecaca",
-                borderRadius: "6px",
-                color: "#991b1b",
-                fontSize: "13px",
-                marginBottom: "16px",
-                lineHeight: "1.4"
-              }}
-            >
-              <AlertCircle size={16} style={{ flexShrink: 0, marginTop: "2px" }} />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleChangePassword} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-            {/* Current Password */}
-            <div>
-              <label style={{ display: "block", fontSize: "13px", fontWeight: "600", color: "#1e293b", marginBottom: "6px" }}>
-                Current Password
-              </label>
-              <div style={{ position: "relative" }}>
-                <Lock
-                  size={16}
-                  style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", color: "#64748b" }}
-                />
-                <input
-                  type={showCurrent ? "text" : "password"}
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  placeholder="Enter current password"
-                  required
-                  style={{
-                    width: "100%",
-                    padding: "10px 38px 10px 38px",
-                    border: "1px solid #cbd5e1",
-                    borderRadius: "6px",
-                    fontSize: "14px",
-                    boxSizing: "border-box"
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowCurrent(!showCurrent)}
-                  style={{
-                    position: "absolute",
-                    right: "12px",
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    background: "none",
-                    border: "none",
-                    color: "#64748b",
-                    cursor: "pointer"
-                  }}
-                >
-                  {showCurrent ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-
-            {/* New Password */}
-            <div>
-              <label style={{ display: "block", fontSize: "13px", fontWeight: "600", color: "#1e293b", marginBottom: "6px" }}>
-                New Password
-              </label>
-              <div style={{ position: "relative" }}>
-                <Lock
-                  size={16}
-                  style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", color: "#64748b" }}
-                />
-                <input
-                  type={showNew ? "text" : "password"}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
-                  required
-                  style={{
-                    width: "100%",
-                    padding: "10px 38px 10px 38px",
-                    border: "1px solid #cbd5e1",
-                    borderRadius: "6px",
-                    fontSize: "14px",
-                    boxSizing: "border-box"
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowNew(!showNew)}
-                  style={{
-                    position: "absolute",
-                    right: "12px",
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    background: "none",
-                    border: "none",
-                    color: "#64748b",
-                    cursor: "pointer"
-                  }}
-                >
-                  {showNew ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-
-            {/* Confirm New Password */}
-            <div>
-              <label style={{ display: "block", fontSize: "13px", fontWeight: "600", color: "#1e293b", marginBottom: "6px" }}>
-                Confirm New Password
-              </label>
-              <div style={{ position: "relative" }}>
-                <Lock
-                  size={16}
-                  style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", color: "#64748b" }}
-                />
-                <input
-                  type={showConfirm ? "text" : "password"}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Re-enter new password"
-                  required
-                  style={{
-                    width: "100%",
-                    padding: "10px 38px 10px 38px",
-                    border: "1px solid #cbd5e1",
-                    borderRadius: "6px",
-                    fontSize: "14px",
-                    boxSizing: "border-box"
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirm(!showConfirm)}
-                  style={{
-                    position: "absolute",
-                    right: "12px",
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    background: "none",
-                    border: "none",
-                    color: "#64748b",
-                    cursor: "pointer"
-                  }}
-                >
-                  {showConfirm ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading || !currentPassword || !newPassword || newPassword !== confirmPassword}
-              style={{
-                marginTop: "10px",
-                padding: "11px",
-                borderRadius: "6px",
-                border: "none",
-                background: "#050B3B",
-                color: "#ffffff",
-                fontWeight: "700",
-                fontSize: "14px",
-                cursor: loading || !currentPassword || !newPassword || newPassword !== confirmPassword ? "not-allowed" : "pointer",
-                opacity: loading || !currentPassword || !newPassword || newPassword !== confirmPassword ? 0.7 : 1,
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "6px"
-              }}
-            >
-              {loading && <Loader2 size={16} className="animate-spin" />}
-              <span>Update Password</span>
-            </button>
-          </form>
-        </section>
       </div>
+
+      {/* Change Password Modal */}
+      {showPasswordModal && (
+        <Modal title="Change Password" onClose={() => setShowPasswordModal(false)} maxWidth="480px">
+          <div style={{ padding: "8px 0" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "16px" }}>
+              <div
+                style={{
+                  width: "36px",
+                  height: "36px",
+                  borderRadius: "50%",
+                  background: "#f0f4ff",
+                  color: "#384FB8",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0
+                }}
+              >
+                <KeyRound size={18} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: "16px", fontWeight: "700", color: "#050B3B" }}>
+                  Change Password
+                </h3>
+                <p style={{ margin: "2px 0 0 0", fontSize: "12px", color: "#64748b" }}>
+                  Update your account password securely in MongoDB
+                </p>
+              </div>
+            </div>
+
+            {successMsg && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: "8px",
+                  padding: "10px 14px",
+                  background: "#f0fdf4",
+                  border: "1px solid #bbf7d0",
+                  borderRadius: "6px",
+                  color: "#166534",
+                  fontSize: "13px",
+                  marginBottom: "16px",
+                  lineHeight: "1.4"
+                }}
+              >
+                <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: "2px" }} />
+                <span>{successMsg}</span>
+              </div>
+            )}
+
+            {errorMsg && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: "8px",
+                  padding: "10px 14px",
+                  background: "#fef2f2",
+                  border: "1px solid #fecaca",
+                  borderRadius: "6px",
+                  color: "#991b1b",
+                  fontSize: "13px",
+                  marginBottom: "16px",
+                  lineHeight: "1.4"
+                }}
+              >
+                <AlertCircle size={16} style={{ flexShrink: 0, marginTop: "2px" }} />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleChangePassword} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+              {/* Current Password */}
+              <div>
+                <label style={{ display: "block", fontSize: "13px", fontWeight: "600", color: "#1e293b", marginBottom: "6px" }}>
+                  Current Password
+                </label>
+                <div style={{ position: "relative" }}>
+                  <Lock
+                    size={16}
+                    style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", color: "#64748b" }}
+                  />
+                  <input
+                    type={showCurrent ? "text" : "password"}
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="Enter current password"
+                    required
+                    style={{
+                      width: "100%",
+                      padding: "10px 38px 10px 38px",
+                      border: "1.5px solid #7B91E3",
+                      borderRadius: "6px",
+                      fontSize: "14px",
+                      boxSizing: "border-box"
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCurrent(!showCurrent)}
+                    style={{
+                      position: "absolute",
+                      right: "12px",
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      background: "none",
+                      border: "none",
+                      color: "#64748b",
+                      cursor: "pointer"
+                    }}
+                  >
+                    {showCurrent ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              {/* New Password */}
+              <div>
+                <label style={{ display: "block", fontSize: "13px", fontWeight: "600", color: "#1e293b", marginBottom: "6px" }}>
+                  New Password
+                </label>
+                <div style={{ position: "relative" }}>
+                  <Lock
+                    size={16}
+                    style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", color: "#64748b" }}
+                  />
+                  <input
+                    type={showNew ? "text" : "password"}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                    required
+                    style={{
+                      width: "100%",
+                      padding: "10px 38px 10px 38px",
+                      border: "1.5px solid #7B91E3",
+                      borderRadius: "6px",
+                      fontSize: "14px",
+                      boxSizing: "border-box"
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNew(!showNew)}
+                    style={{
+                      position: "absolute",
+                      right: "12px",
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      background: "none",
+                      border: "none",
+                      color: "#64748b",
+                      cursor: "pointer"
+                    }}
+                  >
+                    {showNew ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Confirm New Password */}
+              <div>
+                <label style={{ display: "block", fontSize: "13px", fontWeight: "600", color: "#1e293b", marginBottom: "6px" }}>
+                  Confirm New Password
+                </label>
+                <div style={{ position: "relative" }}>
+                  <Lock
+                    size={16}
+                    style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", color: "#64748b" }}
+                  />
+                  <input
+                    type={showConfirm ? "text" : "password"}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter new password"
+                    required
+                    style={{
+                      width: "100%",
+                      padding: "10px 38px 10px 38px",
+                      border: "1.5px solid #7B91E3",
+                      borderRadius: "6px",
+                      fontSize: "14px",
+                      boxSizing: "border-box"
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirm(!showConfirm)}
+                    style={{
+                      position: "absolute",
+                      right: "12px",
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      background: "none",
+                      border: "none",
+                      color: "#64748b",
+                      cursor: "pointer"
+                    }}
+                  >
+                    {showConfirm ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", gap: "10px", marginTop: "12px" }}>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setShowPasswordModal(false)}
+                  style={{ flex: 1, justifyContent: "center" }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading || !currentPassword || !newPassword || newPassword !== confirmPassword}
+                  className="primary-button btn-blue"
+                  style={{
+                    flex: 2,
+                    padding: "11px",
+                    borderRadius: "6px",
+                    cursor: loading || !currentPassword || !newPassword || newPassword !== confirmPassword ? "not-allowed" : "pointer",
+                    opacity: loading || !currentPassword || !newPassword || newPassword !== confirmPassword ? 0.7 : 1,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "6px"
+                  }}
+                >
+                  {loading && <Loader2 size={16} className="animate-spin" />}
+                  <span>Update Password</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

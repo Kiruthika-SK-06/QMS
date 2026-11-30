@@ -2385,6 +2385,25 @@ textarea:focus {
   box-shadow: 0 0 0 2px rgba(12, 25, 121, 0.20);
 }
 
+input[type="file"]::file-selector-button,
+input[type="file"]::-webkit-file-upload-button {
+  padding: 6px 14px;
+  border-radius: 6px;
+  background: #0C1979 !important;
+  color: #ffffff !important;
+  border: none !important;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-right: 12px;
+  transition: all 0.18s ease;
+}
+
+input[type="file"]::file-selector-button:hover,
+input[type="file"]::-webkit-file-upload-button:hover {
+  background: #384FB8 !important;
+}
+
 textarea {
   min-height: 88px;
   resize: vertical;
@@ -4351,7 +4370,7 @@ button,
 .action-button,
 .icon-button,
 .login-submit-btn,
-button[type="button"]:not(.role-dropdown-trigger):not(#role-picker-button),
+button[type="button"]:not(.role-dropdown-trigger):not(#role-picker-button):not(.custom-select-trigger):not([class*="custom-select"]),
 button[type="submit"],
 input[type="button"],
 input[type="submit"] {
@@ -4900,7 +4919,9 @@ table th {
   width: 100%;
 }
 
-.custom-select-trigger {
+.custom-select-trigger,
+button.custom-select-trigger,
+button[type="button"].custom-select-trigger {
   width: 100%;
   min-height: 40px;
   height: 40px;
@@ -4920,13 +4941,17 @@ table th {
   transition: all 0.18s ease !important;
 }
 
-.custom-select-trigger:hover {
+.custom-select-trigger:hover,
+button.custom-select-trigger:hover,
+button[type="button"].custom-select-trigger:hover {
   border-color: #384FB8 !important;
 }
 
 .custom-select-trigger:focus,
 .custom-select-trigger:focus-visible,
-.custom-select-trigger.active {
+.custom-select-trigger.active,
+button.custom-select-trigger.active,
+button[type="button"].custom-select-trigger.active {
   border: 1.5px solid #0C1979 !important;
   box-shadow: 0 0 0 2px rgba(12, 25, 121, 0.20) !important;
 }
