@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from "react";
 import { authService } from "../services/authService";
 import { documentService } from "../services/documentService";
 import { taskService } from "../services/taskService";
@@ -26,6 +26,7 @@ import {
   initialExternalAuditList,
   activities as initialActivities
 } from "../data/mockData";
+import { computeAllProgressDatasets } from "../utils/progressCalculator";
 
 const roles = {
   Head: "Trust Head",
@@ -107,6 +108,18 @@ export function AppProvider({ children }) {
   const [loading, setLoading] = useState(false);
   const [isRealtimeConnected, setIsRealtimeConnected] = useState(true);
   const [lastSyncTime, setLastSyncTime] = useState(() => new Date());
+
+  // Dynamic, database-driven wave datasets calculated from all QMS modules in real-time
+  const waveDatasets = useMemo(() => {
+    return computeAllProgressDatasets({
+      mrms: mrmList,
+      audits: auditList,
+      externalAudits: externalAuditList,
+      processes,
+      documents,
+      tasks
+    });
+  }, [mrmList, auditList, externalAuditList, processes, documents, tasks]);
 
   // Silent background fetch that updates live data without full-page loading indicators
   const silentRefresh = useCallback(async () => {
@@ -1189,6 +1202,7 @@ export function AppProvider({ children }) {
         updateDocumentStatus,
         downloadDocument,
         dashboardStats,
+        waveDatasets,
         markNotificationRead,
         markAllNotificationsRead,
         pushNotification,

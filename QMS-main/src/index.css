@@ -223,6 +223,7 @@ a {
     opacity: 0;
     transform: translateY(18px);
   }
+
   100% {
     opacity: 1;
     transform: translateY(0);
@@ -234,6 +235,7 @@ a {
     opacity: 0;
     transform: translateY(22px);
   }
+
   100% {
     opacity: 1;
     transform: translateY(0);
@@ -245,9 +247,11 @@ a {
     opacity: 0;
     transform: scale(0.92) translateY(24px);
   }
+
   50% {
     opacity: 0.85;
   }
+
   100% {
     opacity: 1;
     transform: scale(1) translateY(0);
@@ -260,6 +264,7 @@ a {
     backdrop-filter: blur(0px);
     -webkit-backdrop-filter: blur(0px);
   }
+
   100% {
     opacity: 1;
     backdrop-filter: blur(6px);
@@ -272,6 +277,7 @@ a {
     opacity: 0;
     transform: translateY(-8px) scale(0.98);
   }
+
   100% {
     opacity: 1;
     transform: translateY(0) scale(1);
@@ -283,6 +289,7 @@ a {
     opacity: 0;
     transform: translateY(-16px) scale(0.96);
   }
+
   100% {
     opacity: 1;
     transform: translateY(0) scale(1);
@@ -424,40 +431,40 @@ a {
   animation: pageFadeInSlow 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.page-content > * {
+.page-content>* {
   animation: pageFadeInSlow 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.stats-grid > *,
-.stats-grid.three-col > *,
-.overview-cards-grid > * {
+.stats-grid>*,
+.stats-grid.three-col>*,
+.overview-cards-grid>* {
   animation: cardFloatSlow 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.stats-grid > *:nth-child(1),
-.stats-grid.three-col > *:nth-child(1),
-.overview-cards-grid > *:nth-child(1) {
+.stats-grid>*:nth-child(1),
+.stats-grid.three-col>*:nth-child(1),
+.overview-cards-grid>*:nth-child(1) {
   animation-delay: 50ms;
 }
 
-.stats-grid > *:nth-child(2),
-.stats-grid.three-col > *:nth-child(2),
-.overview-cards-grid > *:nth-child(2) {
+.stats-grid>*:nth-child(2),
+.stats-grid.three-col>*:nth-child(2),
+.overview-cards-grid>*:nth-child(2) {
   animation-delay: 130ms;
 }
 
-.stats-grid > *:nth-child(3),
-.stats-grid.three-col > *:nth-child(3),
-.overview-cards-grid > *:nth-child(3) {
+.stats-grid>*:nth-child(3),
+.stats-grid.three-col>*:nth-child(3),
+.overview-cards-grid>*:nth-child(3) {
   animation-delay: 210ms;
 }
 
-.stats-grid > *:nth-child(4),
-.overview-cards-grid > *:nth-child(4) {
+.stats-grid>*:nth-child(4),
+.overview-cards-grid>*:nth-child(4) {
   animation-delay: 290ms;
 }
 
-.stats-grid > *:nth-child(n+5) {
+.stats-grid>*:nth-child(n+5) {
   animation-delay: 350ms;
 }
 
@@ -3185,12 +3192,15 @@ body:has(.login-page) {
   .login-card {
     padding: 22px 28px !important;
   }
+
   .login-card>.brand {
     margin-bottom: 10px !important;
   }
+
   .login-subheading {
     margin-bottom: 12px !important;
   }
+
   .login-input-wrapper input,
   .role-dropdown-trigger,
   #role-picker-button,
@@ -3198,6 +3208,7 @@ body:has(.login-page) {
     height: 38px !important;
     min-height: 38px !important;
   }
+
   .login-card form {
     gap: 10px !important;
   }
@@ -4367,11 +4378,17 @@ button:active:not(.role-dropdown-trigger):not(#role-picker-button),
   border: 1.5px solid #0C1979 !important;
   box-shadow: 0 0 0 2px rgba(12, 25, 121, 0.22) !important;
 }
+
 /* =========================================================
    #050B3B UNIFIED TYPOGRAPHY TEXT SYSTEM
    All headings, titles, labels, card copy, table content anchored to #050B3B
    ========================================================= */
-h1, h2, h3, h4, h5, h6 {
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
   color: #050B3B;
 }
 
@@ -4405,6 +4422,7 @@ label,
 }
 
 @media (max-width: 992px) {
+
   .stats-grid.three-col,
   .overview-cards-grid.three-col {
     grid-template-columns: repeat(2, 1fr) !important;
@@ -4412,6 +4430,7 @@ label,
 }
 
 @media (max-width: 640px) {
+
   .stats-grid.three-col,
   .overview-cards-grid.three-col {
     grid-template-columns: 1fr !important;
@@ -4719,23 +4738,29 @@ label,
   .login-card {
     padding: 16px 22px;
   }
+
   .login-card>.brand {
     margin-bottom: 6px;
   }
+
   .login-card>.brand .brand-logo-img {
     height: 30px;
   }
+
   .login-heading {
     font-size: 19px;
   }
+
   .login-subheading {
     margin-bottom: 8px;
     font-size: 11px;
     line-height: 1.35;
   }
+
   .login-card form {
     gap: 8px;
   }
+
   .login-input-wrapper input,
   .role-dropdown-trigger,
   #role-picker-button,
@@ -4743,16 +4768,20 @@ label,
     height: 34px;
     min-height: 34px;
   }
+
   .login-footnote {
     margin-top: 8px;
   }
+
   .login-visual {
     padding: 20px 6%;
   }
+
   .login-visual-copy h1 {
     font-size: 26px;
     margin: 6px 0;
   }
+
   .login-visual-copy p {
     font-size: 12px;
     line-height: 1.4;
@@ -4949,4 +4978,3 @@ table th {
   color: #ffffff !important;
   font-weight: 600 !important;
 }
-

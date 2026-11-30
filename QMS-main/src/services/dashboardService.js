@@ -8,6 +8,18 @@ export const dashboardService = {
       console.warn("Failed to load dashboard stats from backend:", err.message);
       return null;
     }
+  },
+
+  async getProgress(period = "This Month") {
+    try {
+      const query = period ? `?period=${encodeURIComponent(period)}` : "";
+      const res = await fetch(`/api/dashboard/progress${query}`);
+      if (!res.ok) throw new Error("Failed to fetch dynamic progress");
+      return await res.json();
+    } catch (err) {
+      console.warn("Failed to load dynamic progress from backend:", err.message);
+      return null;
+    }
   }
 };
 

@@ -1,126 +1,144 @@
 import mongoose from "mongoose";
-import { User, Document, Process, MRM, Audit, ExternalAudit, Activity } from "../models/index.js";
+import { User, Document, Process, MRM, Audit, ExternalAudit, Activity, Task } from "../models/index.js";
 import { dummyUsers } from "../data/users.js";
 import { documentsData } from "../data/documents.js";
 import { processesData } from "../data/processes.js";
 import { mrmData } from "../data/mrm.js";
 import { auditData } from "../data/audits.js";
 import { activitiesData } from "../data/activities.js";
+import { tasksData } from "../data/tasks.js";
+import { externalAuditData } from "../data/externalAudit.js";
+import { computeAllProgressDatasets } from "../utils/progressCalculator.js";
+
+// Helper: load full datasets from DB or fallback
+const loadQMSData = async () => {
+  let users = dummyUsers;
+  let docs = documentsData;
+  let tasks = tasksData || [];
+  let mrms = mrmData;
+  let procs = processesData;
+  let audits = auditData;
+  let extAudits = externalAuditData || [];
+  let acts = activitiesData;
+
+  if (mongoose.connection.readyState === 1) {
+    try {
+      const [
+        dbUsers,
+        dbDocs,
+        dbTasks,
+        dbMrms,
+        dbProcs,
+        dbAudits,
+        dbExtAudits,
+        dbActs
+      ] = await Promise.all([
+        User.find({}).lean(),
+        Document.find({}).lean(),
+        Task.find({}).lean(),
+        MRM.find({}).lean(),
+        Process.find({}).lean(),
+        Audit.find({}).lean(),
+        ExternalAudit.find({}).lean(),
+        Activity.find({}).sort({ createdAt: -1 }).limit(10).lean()
+      ]);
+
+      if (dbUsers?.length > 0) users = dbUsers;
+      if (dbDocs?.length > 0) docs = dbDocs;
+      if (dbTasks?.length > 0) tasks = dbTasks;
+      if (dbMrms?.length > 0) mrms = dbMrms;
+      if (dbProcs?.length > 0) procs = dbProcs;
+      if (dbAudits?.length > 0) audits = dbAudits;
+      if (dbExtAudits?.length > 0) extAudits = dbExtAudits;
+      if (dbActs?.length > 0) acts = dbActs;
+    } catch (err) {
+      console.warn("loadQMSData DB error, using synchronized fallback dataset:", err.message);
+    }
+  }
+
+  return { users, docs, tasks, mrms, procs, audits, extAudits, acts };
+};
+
+// GET /api/dashboard/progress
+export const getDynamicProgress = async (req, res) => {
+  try {
+    const { mrms, audits, extAudits, procs, docs, tasks } = await loadQMSData();
+    const datasets = computeAllProgressDatasets({
+      mrms,
+      audits,
+      externalAudits: extAudits,
+      processes: procs,
+      documents: docs,
+      tasks
+    });
+
+    const period = req.query.period || "This Month";
+    const selected = datasets[period] || datasets["This Month"];
+
+    return res.status(200).json({
+      success: true,
+      selectedPeriod: period,
+      dataset: selected,
+      datasets
+    });
+  } catch (error) {
+    console.error("getDynamicProgress error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to calculate dynamic progress",
+      error: error.message
+    });
+  }
+};
 
 // GET /api/dashboard/stats
 export const getDashboardStats = async (req, res) => {
   try {
-    let totalUsers = dummyUsers.length;
-    let totalDocuments = documentsData.length;
-    let pendingApprovals = documentsData.filter((d) =>
+    const { users, docs, tasks, mrms, procs, audits, extAudits, acts } = await loadQMSData();
+
+    const pendingApprovals = docs.filter((d) =>
       ["Under Review", "Changes Requested", "Draft", "Pending Approval"].includes(d.status)
     ).length;
-    let approvedDocuments = documentsData.filter((d) =>
+    const approvedDocuments = docs.filter((d) =>
       ["Approved", "Current", "Active"].includes(d.status)
     ).length;
-    let rejectedDocuments = documentsData.filter((d) =>
+    const rejectedDocuments = docs.filter((d) =>
       ["Rejected", "Obsolete"].includes(d.status)
     ).length;
-    let upcomingMRMs = mrmData.filter((m) =>
+    const upcomingMRMs = mrms.filter((m) =>
       ["Scheduled", "Notification Sent", "In Progress"].includes(m.status)
     ).length;
-    let totalProcesses = processesData.length;
-    let totalAudits = auditData.length;
-    let recentActivities = activitiesData.slice(0, 10);
 
-    // If MongoDB is connected, dynamically aggregate directly from MongoDB records
-    if (mongoose.connection.readyState === 1) {
-      try {
-        const [
-          dbUsers,
-          dbDocs,
-          dbPending,
-          dbApproved,
-          dbRejected,
-          dbMrms,
-          dbProcs,
-          dbAudits,
-          dbActs
-        ] = await Promise.all([
-          User.countDocuments(),
-          Document.countDocuments(),
-          Document.countDocuments({
-            status: { $in: ["Under Review", "Changes Requested", "Draft", "Pending Approval"] }
-          }),
-          Document.countDocuments({
-            status: { $in: ["Approved", "Current", "Active"] }
-          }),
-          Document.countDocuments({
-            status: { $in: ["Rejected", "Obsolete"] }
-          }),
-          MRM.countDocuments({
-            status: { $in: ["Scheduled", "Notification Sent", "In Progress"] }
-          }),
-          Process.countDocuments(),
-          Audit.countDocuments(),
-          Activity.find({}).sort({ createdAt: -1 }).limit(10).lean()
-        ]);
+    // Compute dynamic wave datasets from all QMS modules
+    const allWaveDatasets = computeAllProgressDatasets({
+      mrms,
+      audits,
+      externalAudits: extAudits,
+      processes: procs,
+      documents: docs,
+      tasks
+    });
 
-        if (dbUsers > 0 || dbDocs > 0) {
-          totalUsers = dbUsers;
-          totalDocuments = dbDocs;
-          pendingApprovals = dbPending;
-          approvedDocuments = dbApproved;
-          rejectedDocuments = dbRejected;
-          upcomingMRMs = dbMrms;
-          totalProcesses = dbProcs;
-          totalAudits = dbAudits;
-          if (dbActs && dbActs.length > 0) {
-            recentActivities = dbActs;
-          }
-        }
-      } catch (err) {
-        console.warn("getDashboardStats DB error, using synchronized dataset:", err.message);
-      }
-    }
-
-    // Calculate dynamic Quality Performance Index & Compliance Rate
-    const totalReviewed = approvedDocuments + rejectedDocuments;
-    const approvalRate = totalReviewed > 0 ? Math.round((approvedDocuments / totalReviewed) * 100) : 100;
-    const processRate = totalProcesses > 0 ? 95 : 0;
-    const complianceRate = totalDocuments > 0 ? Math.round((approvalRate * 0.6) + (processRate * 0.4)) : 88;
-
-    // Generate dynamic monthly trend series for wave chart
-    const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug"];
-    const currentMonthIdx = new Date().getMonth();
-    const months = monthNames.slice(0, Math.min(currentMonthIdx + 1, 8));
-    if (months.length < 4) {
-      months.push(...monthNames.slice(months.length, 4));
-    }
-
-    const series1 = months.map((_, i) => Math.min(100, Math.max(50, complianceRate - (months.length - 1 - i) * 2)));
-    const series2 = months.map((_, i) => Math.min(100, Math.max(40, complianceRate - 15 - (months.length - 1 - i) * 2)));
+    const waveData = allWaveDatasets["This Month"];
 
     const stats = {
-      totalUsers,
-      totalDocuments,
+      totalUsers: users.length,
+      totalDocuments: docs.length,
       pendingApprovals,
       approvedDocuments,
       rejectedDocuments,
       upcomingMRMs,
-      totalProcesses,
-      totalAudits,
-      complianceRate
-    };
-
-    const waveData = {
-      months,
-      series1,
-      series2,
-      primaryMetric: `${complianceRate}%`,
-      primaryLabel: "Quality Performance Index"
+      totalProcesses: procs.length,
+      totalAudits: audits.length + extAudits.length,
+      complianceRate: parseInt(waveData.primaryMetric) || 89
     };
 
     return res.status(200).json({
       success: true,
       stats,
       waveData,
-      recentActivities
+      allWaveDatasets,
+      recentActivities: acts.slice(0, 10)
     });
   } catch (error) {
     console.error("getDashboardStats error:", error);
@@ -132,4 +150,4 @@ export const getDashboardStats = async (req, res) => {
   }
 };
 
-export default { getDashboardStats };
+export default { getDashboardStats, getDynamicProgress };
