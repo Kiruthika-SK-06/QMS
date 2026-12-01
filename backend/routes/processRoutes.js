@@ -1,11 +1,11 @@
 import express from "express";
 import { getAllProcesses, getHeadOverview, createProcess } from "../controllers/processController.js";
-import { authenticateToken } from "../middleware/authMiddleware.js";
+import { authenticateToken, requireRole } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-router.get("/", getAllProcesses);
-router.post("/", authenticateToken, createProcess);
-router.get("/head-overview", getHeadOverview);
+router.get("/", authenticateToken, getAllProcesses);
+router.post("/", authenticateToken, requireRole("qm", "Head"), createProcess);
+router.get("/head-overview", authenticateToken, getHeadOverview);
 
 export default router;

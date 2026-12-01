@@ -9,11 +9,13 @@ export default async function handler(req, res) {
     return res.status(200).end();
   }
 
-  let dbOk = false;
-  try {
-    dbOk = await connectDB();
-  } catch (err) {
-    console.warn("Health check DB connect:", err.message);
+  let dbOk = getDBStatus().connected;
+  if (!dbOk) {
+    try {
+      dbOk = await connectDB();
+    } catch (err) {
+      console.warn("Health check DB connect:", err.message);
+    }
   }
 
   return res.status(200).json({

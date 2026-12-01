@@ -1,8 +1,8 @@
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import { User } from "../models/User.js";
-
-const JWT_SECRET = process.env.JWT_SECRET || "qms_jwt_secret_key_super_secure_2026";
+import { getJwtSecret } from "../config/jwt.js";
+import { connectDB } from "../config/db.js";
 
 /**
  * Standardize role strings across QMS
@@ -49,10 +49,21 @@ export const authenticateToken = async (req, res, next) => {
       });
     }
 
-    // Verify JWT signature
+    // Verify JWT signature using configured secret (fails safely if missing in production)
+    let jwtSecret = null;
+    try {
+      jwtSecret = getJwtSecret();
+    } catch (cfgErr) {
+      console.error("JWT configuration error:", cfgErr.message);
+      return res.status(500).json({
+        success: false,
+        message: "Server authentication configuration error."
+      });
+    }
+
     let decoded = null;
     try {
-      decoded = jwt.verify(token, JWT_SECRET);
+      decoded = jwt.verify(token, jwtSecret);
     } catch (err) {
       if (err.name === "TokenExpiredError") {
         return res.status(401).json({
@@ -67,67 +78,57 @@ export const authenticateToken = async (req, res, next) => {
       });
     }
 
-    // Single source of truth: Verify that user exists and is Active in MongoDB
+    // Single source of truth: Strictly verify user exists and is Active in MongoDB
     if (mongoose.connection.readyState !== 1) {
       try {
-        const { connectDB } = await import("../config/db.js");
         await connectDB();
       } catch (e) {
         console.warn("authenticateToken connectDB attempt:", e.message);
       }
     }
 
-    if (mongoose.connection.readyState === 1) {
-      const dbUser = await User.findOne({
-        $or: [
-          { id: decoded.id },
-          { _id: mongoose.isValidObjectId(decoded.id) ? decoded.id : null },
-          { username: decoded.username },
-          { email: decoded.email }
-        ].filter(Boolean)
-      }).lean();
-
-      if (dbUser) {
-        if (dbUser.status === "Pending Verification") {
-          return res.status(403).json({
-            success: false,
-            code: "PENDING_VERIFICATION",
-            message: "Your account is pending verification. Please activate your account first."
-          });
-        }
-
-        if (dbUser.status === "Inactive" || dbUser.status === "Suspended") {
-          return res.status(403).json({
-            success: false,
-            code: "ACCOUNT_SUSPENDED",
-            message: "Your account is inactive or suspended. Please contact the QMS Administrator."
-          });
-        }
-
-        const { password, ...userWithoutPassword } = dbUser;
-        // Attach verified MongoDB user to request object
-        req.user = userWithoutPassword;
-        return next();
-      }
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({
+        success: false,
+        message: "Database service unavailable. Cannot verify authentication state."
+      });
     }
 
-    // Graceful fallback for cryptographically verified JWT tokens if DB is reconnecting
-    if (decoded && decoded.username && decoded.role) {
-      req.user = {
-        id: decoded.id,
-        username: decoded.username,
-        email: decoded.email,
-        role: decoded.role,
-        roleTitle: decoded.roleTitle,
-        employeeId: decoded.employeeId
-      };
-      return next();
+    const dbUser = await User.findOne({
+      $or: [
+        { id: decoded.id },
+        { _id: mongoose.isValidObjectId(decoded.id) ? decoded.id : null },
+        { username: decoded.username },
+        { email: decoded.email }
+      ].filter(Boolean)
+    }).select("-password").lean();
+
+    if (!dbUser) {
+      return res.status(401).json({
+        success: false,
+        message: "Account associated with token no longer exists in database."
+      });
     }
 
-    return res.status(503).json({
-      success: false,
-      message: "Database service unavailable. Cannot verify authentication state."
-    });
+    if (dbUser.status === "Pending Verification") {
+      return res.status(403).json({
+        success: false,
+        code: "PENDING_VERIFICATION",
+        message: "Your account is pending verification. Please activate your account first."
+      });
+    }
+
+    if (dbUser.status === "Inactive" || dbUser.status === "Suspended") {
+      return res.status(403).json({
+        success: false,
+        code: "ACCOUNT_SUSPENDED",
+        message: "Your account is inactive or suspended. Please contact the QMS Administrator."
+      });
+    }
+
+    // Attach verified Active MongoDB user to request object
+    req.user = dbUser;
+    return next();
   } catch (error) {
     console.error("authenticateToken middleware error:", error);
     return res.status(500).json({

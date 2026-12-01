@@ -7,56 +7,73 @@ const getMongoUri = (customUri) => {
   return customUri || process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/qms_database";
 };
 
-let isConnected = false;
-let activeUri = getMongoUri();
-let memoryServerInstance = null;
-let connectingPromise = null;
+/**
+ * Scrub credentials from MongoDB URI before writing any logs.
+ */
+export const redactMongoUri = (uri = "") => {
+  try {
+    return String(uri).replace(/(mongodb(?:\+srv)?:\/\/)([^:@\s]+):([^@\s]+)@/gi, "$1***:***@");
+  } catch {
+    return "[redacted]";
+  }
+};
+
+// Global cache preserved across Vercel serverless warm invocations
+const globalCache = globalThis.__mongooseCache || (globalThis.__mongooseCache = {
+  conn: null,
+  promise: null,
+  memoryServer: null,
+  uri: null
+});
 
 // Ensure queries fail fast rather than hanging indefinitely when disconnected on Vercel
 if (process.env.VERCEL) {
   mongoose.set("bufferCommands", false);
 }
 
-// Monitor connection events
-mongoose.connection.on("connected", () => {
-  isConnected = true;
-  console.log(`\n🍃 MongoDB Connection Established: ${mongoose.connection.host}/${mongoose.connection.name}`);
-});
+// Register connection lifecycle listeners once per process
+if (!globalCache.listenersRegistered) {
+  globalCache.listenersRegistered = true;
 
-mongoose.connection.on("disconnected", () => {
-  isConnected = false;
-  console.warn("⚠️  MongoDB Disconnected");
-});
+  mongoose.connection.on("connected", () => {
+    globalCache.conn = mongoose.connection;
+    console.log(`\n🍃 MongoDB Connection Established: ${mongoose.connection.host}/${mongoose.connection.name}`);
+  });
 
-mongoose.connection.on("error", (err) => {
-  isConnected = false;
-  console.error("❌ MongoDB Connection Error:", err.message);
-});
+  mongoose.connection.on("disconnected", () => {
+    globalCache.conn = null;
+    console.warn("⚠️  MongoDB Disconnected");
+  });
+
+  mongoose.connection.on("error", (err) => {
+    globalCache.conn = null;
+    console.error("❌ MongoDB Connection Error:", err.message);
+  });
+}
 
 export const connectDB = async (customUri = null) => {
-  const uri = getMongoUri(customUri);
-
-  // If already connected, return immediately
+  // Fast path: reuse active connection immediately
   if (mongoose.connection.readyState === 1) {
-    isConnected = true;
+    globalCache.conn = mongoose.connection;
     return true;
   }
 
-  // If an existing connection attempt is in progress, await it
-  if (connectingPromise) {
+  // Deduplicate concurrent connection attempts via cached promise
+  if (globalCache.promise) {
     try {
-      const res = await connectingPromise;
-      if (res && mongoose.connection.readyState === 1) {
-        isConnected = true;
+      const ok = await globalCache.promise;
+      if (ok && mongoose.connection.readyState === 1) {
         return true;
       }
-    } catch { }
+    } catch {
+      // Fall through to fresh attempt if cached attempt failed
+    }
   }
 
-  // If Mongoose is already connecting (readyState === 2), wait for completion
+  // If Mongoose itself is mid-handshake (readyState === 2), wait once
   if (mongoose.connection.readyState === 2) {
     const connected = await new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(mongoose.connection.readyState === 1), 6000);
+      const timer = setTimeout(() => resolve(mongoose.connection.readyState === 1), 5000);
       mongoose.connection.once("connected", () => {
         clearTimeout(timer);
         resolve(true);
@@ -67,37 +84,46 @@ export const connectDB = async (customUri = null) => {
       });
     });
     if (connected) {
-      isConnected = true;
+      globalCache.conn = mongoose.connection;
       return true;
     }
   }
 
-  connectingPromise = (async () => {
-    const isVercel = !!process.env.VERCEL;
-    const maxAttempts = isVercel ? 2 : 3;
-    const timeoutMs = isVercel ? 4500 : 8000;
+  const uri = getMongoUri(customUri);
+  globalCache.uri = uri;
 
-    // 1. Attempt connection with retry (handles cloud serverless cold start / TLS alerts)
+  globalCache.promise = (async () => {
+    const isServerless = !!process.env.VERCEL;
+    const maxAttempts = isServerless ? 2 : 3;
+    const timeoutMs = isServerless ? 5000 : 6000;
+
+    // Conservative pool tuning for MongoDB Atlas M0 + Vercel serverless
+    const poolOptions = {
+      maxPoolSize: isServerless ? 1 : 5,
+      minPoolSize: 0,
+      maxIdleTimeMS: isServerless ? 5000 : 10000,
+      serverSelectionTimeoutMS: timeoutMs,
+      connectTimeoutMS: timeoutMs,
+      socketTimeoutMS: 30000,
+      retryWrites: true,
+      w: "majority"
+    };
+
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        if (mongoose.connection.readyState === 1) return true;
+        if (mongoose.connection.readyState === 1) {
+          globalCache.conn = mongoose.connection;
+          return true;
+        }
 
-        const conn = await mongoose.connect(uri, {
-          serverSelectionTimeoutMS: timeoutMs,
-          connectTimeoutMS: timeoutMs,
-          socketTimeoutMS: 45000,
-          maxPoolSize: 10,
-          minPoolSize: 1,
-          retryWrites: true,
-          w: "majority"
-        });
-
-        isConnected = true;
-        activeUri = uri;
+        const conn = await mongoose.connect(uri, poolOptions);
+        globalCache.conn = conn.connection;
         console.log(`\n🍃 MongoDB Connected: ${conn.connection.host}/${conn.connection.name}`);
         return true;
       } catch (error) {
-        console.warn(`⚠️  MongoDB connection attempt ${attempt}/${maxAttempts} failed: ${error.message}`);
+        console.warn(
+          `⚠️  MongoDB connection attempt ${attempt}/${maxAttempts} failed (${redactMongoUri(uri)}): ${error.message}`
+        );
         if (attempt < maxAttempts) {
           await new Promise((r) => setTimeout(r, 400));
         }
@@ -105,47 +131,62 @@ export const connectDB = async (customUri = null) => {
     }
 
     // In Vercel serverless environment, embedded memory server cannot run
-    if (process.env.VERCEL) {
-      console.warn("⚠️  Running on Vercel: MongoDB Atlas cloud connection could not be established after retries.");
-      isConnected = false;
+    if (isServerless) {
+      console.warn("⚠️  Running on Vercel: MongoDB Atlas connection could not be established after retries.");
+      globalCache.conn = null;
       return false;
     }
 
-    // 2. Fallback: Automatically start an embedded MongoDB server instance (Local dev only)
+    // Local development fallback: embedded MongoMemoryServer
     try {
-      console.log("🍃 Starting embedded MongoDB instance for seamless local operation...");
+      console.log("🍃 Starting embedded MongoDB instance for local development...");
       const { MongoMemoryServer } = await import("mongodb-memory-server");
-      if (!memoryServerInstance) {
-        memoryServerInstance = await MongoMemoryServer.create();
+      if (!globalCache.memoryServer) {
+        globalCache.memoryServer = await MongoMemoryServer.create();
       }
-      activeUri = memoryServerInstance.getUri();
-      const conn = await mongoose.connect(activeUri);
-      isConnected = true;
+      const memUri = globalCache.memoryServer.getUri();
+      globalCache.uri = memUri;
+      const conn = await mongoose.connect(memUri, {
+        maxPoolSize: 5,
+        minPoolSize: 0,
+        maxIdleTimeMS: 10000
+      });
+      globalCache.conn = conn.connection;
       console.log(`\n🍃 Embedded MongoDB Connected: ${conn.connection.host}/${conn.connection.name}`);
-      console.log(`🍃 Database instance running at: ${activeUri}`);
       return true;
     } catch (memErr) {
-      isConnected = false;
+      globalCache.conn = null;
       console.error(`❌ Failed to start embedded MongoDB instance: ${memErr.message}`);
       return false;
     }
   })();
 
   try {
-    const res = await connectingPromise;
-    connectingPromise = null;
-    return !!res;
-  } catch {
-    connectingPromise = null;
-    return false;
+    return !!(await globalCache.promise);
+  } finally {
+    globalCache.promise = null;
   }
 };
 
-export const getDBStatus = () => ({
-  connected: mongoose.connection.readyState === 1,
-  uri: activeUri,
-  state: ["disconnected", "connected", "connecting", "disconnecting"][mongoose.connection.readyState] || "unknown",
-  isEmbedded: !!memoryServerInstance
-});
+/**
+ * Returns non-sensitive database health metadata.
+ * Never exposes MongoDB connection URIs, hosts credentials, or secrets.
+ */
+export const getDBStatus = () => {
+  const readyState = mongoose.connection.readyState;
+  const active = globalCache.uri || process.env.MONGODB_URI || "";
+  const provider = globalCache.memoryServer
+    ? "Embedded Memory Server"
+    : active.startsWith("mongodb+srv://")
+      ? "MongoDB Atlas"
+      : "MongoDB";
 
-export default { connectDB, getDBStatus };
+  return {
+    connected: readyState === 1,
+    state: ["disconnected", "connected", "connecting", "disconnecting"][readyState] || "unknown",
+    provider,
+    isEmbedded: !!globalCache.memoryServer
+  };
+};
+
+export default { connectDB, getDBStatus, redactMongoUri };

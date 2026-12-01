@@ -8,8 +8,8 @@ import { authenticateToken } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-router.get("/", getAllNotifications);
-router.patch("/:id/read", markNotificationRead);
-router.post("/read-all", markAllNotificationsRead);
+router.get("/", authenticateToken, getAllNotifications);
+router.patch("/:id/read", authenticateToken, markNotificationRead);
+router.post("/read-all", authenticateToken, markAllNotificationsRead);
 
 export default router;

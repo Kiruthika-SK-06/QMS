@@ -33,7 +33,7 @@ const loadQMSData = async () => {
         dbExtAudits,
         dbActs
       ] = await Promise.all([
-        User.find({}).lean(),
+        User.find({}).select("-password -__v").lean(),
         Document.find({}).lean(),
         Task.find({}).lean(),
         MRM.find({}).lean(),

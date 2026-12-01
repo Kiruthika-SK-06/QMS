@@ -1,15 +1,18 @@
 // Notification service for QMS Backend API
 const API_BASE = "/api/notifications";
 
+const getAuthHeaders = (token) => {
+  const activeToken = token || (typeof localStorage !== "undefined" ? localStorage.getItem("qms_token") : null);
+  return activeToken ? { Authorization: `Bearer ${activeToken}` } : {};
+};
+
 export const notificationService = {
   /**
    * Fetch notifications
    */
   async fetchNotifications(token) {
     const res = await fetch(API_BASE, {
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      }
+      headers: getAuthHeaders(token)
     });
     if (!res.ok) throw new Error("Failed to load notifications");
     const data = await res.json();
@@ -22,9 +25,10 @@ export const notificationService = {
   /**
    * Mark single notification as read
    */
-  async markRead(id) {
+  async markRead(id, token) {
     const res = await fetch(`${API_BASE}/${id}/read`, {
-      method: "PATCH"
+      method: "PATCH",
+      headers: getAuthHeaders(token)
     });
     if (!res.ok) throw new Error("Failed to mark notification as read");
     const data = await res.json();
@@ -34,9 +38,10 @@ export const notificationService = {
   /**
    * Mark all notifications as read
    */
-  async markAllRead() {
+  async markAllRead(token) {
     const res = await fetch(`${API_BASE}/read-all`, {
-      method: "POST"
+      method: "POST",
+      headers: getAuthHeaders(token)
     });
     if (!res.ok) throw new Error("Failed to mark all as read");
     return await res.json();

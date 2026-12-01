@@ -12,34 +12,34 @@ import {
   finalCloseAudit,
   downloadAuditDoc
 } from "../controllers/auditController.js";
-import { authenticateToken } from "../middleware/authMiddleware.js";
+import { authenticateToken, requireRole } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-router.get("/", getAllAudits);
-router.post("/sync", syncAudits);
-router.get("/:id", getAuditById);
-router.post("/", authenticateToken, createAudit);
+router.get("/", authenticateToken, getAllAudits);
+router.post("/sync", authenticateToken, syncAudits);
+router.get("/:id", authenticateToken, getAuditById);
+router.post("/", authenticateToken, requireRole("qm"), createAudit);
 
-// Stage 1 -> 2: Share Schedule Docs
-router.post("/:id/share-schedule", authenticateToken, shareSchedule);
+// Stage 1 -> 2: QMS Coordinator Share Schedule Docs
+router.post("/:id/share-schedule", authenticateToken, requireRole("qm"), shareSchedule);
 
 // Stage 2: Trust Head Confirm Schedule
-router.post("/:id/confirm-schedule", authenticateToken, confirmSchedule);
+router.post("/:id/confirm-schedule", authenticateToken, requireRole("Head"), confirmSchedule);
 
 // Stage 3: Internal Auditor Submit Noticing Sheet to QMS Coordinator
-router.post("/:id/noticing-sheet", authenticateToken, submitNoticingSheet);
+router.post("/:id/noticing-sheet", authenticateToken, requireRole("auditor"), submitNoticingSheet);
 
 // Stage 4: QMS Coordinator Review & Share NC Docs to Auditor & Auditee
-router.post("/:id/share-nc-docs", authenticateToken, shareNCDocs);
+router.post("/:id/share-nc-docs", authenticateToken, requireRole("qm"), shareNCDocs);
 
-// Stage 5: Auditee Close NC with Corrective Action & Evidence
-router.post("/:id/auditee-close", authenticateToken, auditeeClose);
+// Stage 5: Course Coordinator (Auditee) Close NC with Corrective Action & Evidence
+router.post("/:id/auditee-close", authenticateToken, requireRole("owner"), auditeeClose);
 
 // Stage 6: QMS Coordinator Final Close Entire Process
-router.post("/:id/final-close", authenticateToken, finalCloseAudit);
+router.post("/:id/final-close", authenticateToken, requireRole("qm"), finalCloseAudit);
 
 // Download Audit Documents / Certificate
-router.get("/:id/download/:type?", downloadAuditDoc);
+router.get("/:id/download/:type?", authenticateToken, downloadAuditDoc);
 
 export default router;

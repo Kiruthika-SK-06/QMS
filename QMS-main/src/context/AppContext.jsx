@@ -123,20 +123,23 @@ export function AppProvider({ children }) {
 
   // Silent background fetch that updates live data without full-page loading indicators
   const silentRefresh = useCallback(async () => {
+    const activeToken = token || (typeof localStorage !== "undefined" ? localStorage.getItem("qms_token") : null);
+    if (!activeToken) return;
+
     try {
       const [docs, tsks, notifs, procs, emps, acts, headData, liveUsers, liveMRMs, liveAudits, liveExternalAudits, statsData] = await Promise.allSettled([
-        documentService.fetchDocuments(),
-        taskService.fetchTasks(),
-        notificationService.fetchNotifications(token),
-        processService.fetchProcesses(),
-        processService.fetchEmployees(),
-        processService.fetchActivities(),
-        processService.fetchHeadOverview(),
-        userService.fetchUsers(),
-        mrmService.fetchMRMs(token, currentUser?.role),
-        auditService.fetchAudits(token),
-        externalAuditService.fetchExternalAudits(token, currentUser?.role),
-        dashboardService.getStats()
+        documentService.fetchDocuments({}, activeToken),
+        taskService.fetchTasks({}, activeToken),
+        notificationService.fetchNotifications(activeToken),
+        processService.fetchProcesses(activeToken),
+        processService.fetchEmployees(activeToken),
+        processService.fetchActivities(20, activeToken),
+        processService.fetchHeadOverview(activeToken),
+        userService.fetchUsers(activeToken),
+        mrmService.fetchMRMs(activeToken, currentUser?.role),
+        auditService.fetchAudits(activeToken),
+        externalAuditService.fetchExternalAudits(activeToken, currentUser?.role),
+        dashboardService.getStats(activeToken)
       ]);
 
       if (docs.status === "fulfilled" && Array.isArray(docs.value) && docs.value.length > 0) {
@@ -221,13 +224,14 @@ export function AppProvider({ children }) {
         }
       }
       refreshData();
-    } else {
-      refreshData();
     }
   }, [token, currentUser?.role]);
 
-  // Real-Time EventSource (SSE) Subscription & Live Polling Heartbeat
+  // Real-Time EventSource (SSE) Subscription (local dev) & Live Polling Heartbeat (authenticated only)
   useEffect(() => {
+    const activeToken = token || (typeof localStorage !== "undefined" ? localStorage.getItem("qms_token") : null);
+    if (!activeToken) return;
+
     let sse = null;
     let heartbeat = null;
     let sseDebounceTimer = null;
@@ -239,29 +243,35 @@ export function AppProvider({ children }) {
       }, 1500);
     };
 
-    try {
-      sse = new EventSource("/api/realtime/stream");
+    const isLocalHost =
+      typeof window !== "undefined" &&
+      (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
 
-      sse.onopen = () => {
-        setIsRealtimeConnected(true);
-      };
+    if (isLocalHost) {
+      try {
+        sse = new EventSource("/api/realtime/stream");
 
-      sse.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.type !== "HEARTBEAT") {
+        sse.onopen = () => {
+          setIsRealtimeConnected(true);
+        };
+
+        sse.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.type !== "HEARTBEAT") {
+              debouncedSilentRefresh();
+            }
+          } catch {
             debouncedSilentRefresh();
           }
-        } catch {
-          debouncedSilentRefresh();
-        }
-      };
+        };
 
-      sse.onerror = () => {
+        sse.onerror = () => {
+          setIsRealtimeConnected(false);
+        };
+      } catch {
         setIsRealtimeConnected(false);
-      };
-    } catch {
-      setIsRealtimeConnected(false);
+      }
     }
 
     // Real-time sync heartbeat backup (throttled to 15s to preserve serverless state)
@@ -1078,7 +1088,7 @@ export function AppProvider({ children }) {
   };
 
   const downloadDocument = (id) => {
-    documentService.downloadDocument(id);
+    return documentService.downloadDocument(id, token);
   };
 
   const deleteDocument = async (id) => {

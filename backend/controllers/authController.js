@@ -14,10 +14,7 @@ import {
 } from "../utils/emailService.js";
 import { normalizeRole } from "../middleware/authMiddleware.js";
 import { connectDB } from "../config/db.js";
-import { dummyUsers } from "../data/users.js";
-
-const JWT_SECRET = process.env.JWT_SECRET || "qms_jwt_secret_key_super_secure_2026";
-const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || "7d";
+import { getJwtSecret, JWT_EXPIRES_IN } from "../config/jwt.js";
 
 // Helper: Ensure MongoDB connection is ready; waits for connection if in progress
 const ensureDB = async (res) => {
@@ -96,7 +93,7 @@ export const sanitizeUser = (user) => {
  */
 export const login = async (req, res) => {
   try {
-    const isDbReady = await ensureDB();
+    if (!(await ensureDB(res))) return;
 
     const { identifier, email, username, password, role: requestedRole } = req.body;
     const loginIdentifier = (identifier || email || username || "").trim().toLowerCase();
@@ -109,282 +106,175 @@ export const login = async (req, res) => {
       });
     }
 
-    // Match against standard institutional accounts (Course Coordinator, QMS Coordinator, Trust Head, Internal Auditor)
-    const seedUser = dummyUsers.find(
-      (u) =>
-        u.username.toLowerCase() === loginIdentifier ||
-        u.email.toLowerCase() === loginIdentifier ||
-        (Array.isArray(u.aliases) && u.aliases.some((a) => a.toLowerCase() === loginIdentifier))
-    );
+    // 1. Retrieve user strictly from MongoDB
+    const user = await User.findOne({
+      $or: [
+        { email: loginIdentifier },
+        { username: loginIdentifier },
+        { employeeId: loginIdentifier.toUpperCase() },
+        { aliases: loginIdentifier }
+      ]
+    });
 
-    const standardPasswords = [
-      "123456",
-      "1234",
-      "password123",
-      "Password123!",
-      "password",
-      "admin",
-      "admin123",
-      "cdac",
-      "cdac123",
-      seedUser?.password
-    ].filter(Boolean);
+    if (!user) {
+      await logAuthAudit({
+        action: "LOGIN_FAILED",
+        actor: loginIdentifier,
+        targetEmail: loginIdentifier,
+        req,
+        details: `Login failed: Account '${loginIdentifier}' not found in MongoDB`,
+        status: "FAILURE"
+      });
+      return res.status(401).json({
+        success: false,
+        message: "Account not found in database. Please verify your email or username."
+      });
+    }
 
-    const isStandardPassword = standardPasswords.some(
-      (p) => p.toLowerCase() === cleanPassword.toLowerCase()
-    );
+    // 2. Check if account is in 'Pending Verification' status
+    if (user.status === "Pending Verification") {
+      await logAuthAudit({
+        action: "LOGIN_FAILED",
+        actor: user.name,
+        targetEmail: user.email,
+        targetRole: user.role,
+        req,
+        details: `Login rejected: Account is pending invitation verification`,
+        status: "BLOCKED"
+      });
+      return res.status(403).json({
+        success: false,
+        code: "PENDING_VERIFICATION",
+        message: "Your account is pending verification. Please verify your activation OTP and create your password.",
+        email: user.email
+      });
+    }
 
-    // If MongoDB is connected, prioritize database record
-    if (isDbReady && mongoose.connection.readyState === 1) {
-      let user = await User.findOne({
-        $or: [
-          { email: loginIdentifier },
-          { username: loginIdentifier },
-          { employeeId: loginIdentifier.toUpperCase() },
-          { aliases: loginIdentifier }
-        ]
+    // 3. Check if account is Inactive or Suspended
+    if (user.status === "Inactive" || user.status === "Suspended") {
+      await logAuthAudit({
+        action: "LOGIN_FAILED",
+        actor: user.name,
+        targetEmail: user.email,
+        targetRole: user.role,
+        req,
+        details: `Login rejected: Account status is ${user.status}`,
+        status: "BLOCKED"
+      });
+      return res.status(403).json({
+        success: false,
+        code: "ACCOUNT_SUSPENDED",
+        message: "Your account is inactive or suspended. Please contact the QMS Administrator."
+      });
+    }
+
+    // 4. Check account lockout (rate limiting on failed attempts)
+    if (user.lockUntil && user.lockUntil > Date.now()) {
+      const waitMinutes = Math.ceil((user.lockUntil - Date.now()) / 60000);
+      return res.status(429).json({
+        success: false,
+        message: `Account is temporarily locked due to excessive failed attempts. Please try again in ${waitMinutes} minute${waitMinutes > 1 ? "s" : ""}.`
+      });
+    }
+
+    // 5. Verify password hash strictly against MongoDB (never override or overwrite password hash)
+    if (!user.password) {
+      return res.status(401).json({
+        success: false,
+        message: "Password has not been initialized for this account. Please verify your OTP to create a password."
+      });
+    }
+
+    const isMatch = await bcrypt.compare(cleanPassword, user.password);
+
+    if (!isMatch) {
+      user.loginAttempts = (user.loginAttempts || 0) + 1;
+      if (user.loginAttempts >= 5) {
+        user.lockUntil = new Date(Date.now() + 15 * 60 * 1000); // 15-minute lockout
+      }
+      await user.save().catch(() => { });
+
+      await logAuthAudit({
+        action: "LOGIN_FAILED",
+        actor: user.name,
+        targetEmail: user.email,
+        targetRole: user.role,
+        req,
+        details: `Login failed: Incorrect password attempt ${user.loginAttempts}/5`,
+        status: "FAILURE"
       });
 
-      // If user not in MongoDB yet, auto-seed from predefined institutional users
-      if (!user && seedUser) {
-        try {
-          const hashedPassword = await bcrypt.hash(cleanPassword, 10);
-          user = await User.create({
-            ...seedUser,
-            password: hashedPassword
-          });
-        } catch (seedErr) {
-          console.warn("Auto-seed user error:", seedErr.message);
-        }
-      }
+      return res.status(401).json({
+        success: false,
+        message: user.loginAttempts >= 5
+          ? "Maximum failed login attempts reached. Account locked for 15 minutes."
+          : "Incorrect credentials. Please verify your password."
+      });
+    }
 
-      if (!user && !seedUser) {
-        await logAuthAudit({
-          action: "LOGIN_FAILED",
-          actor: loginIdentifier,
-          targetEmail: loginIdentifier,
-          req,
-          details: `Login failed: Account '${loginIdentifier}' not found in MongoDB`,
-          status: "FAILURE"
-        });
+    // 6. Verify requested role BEFORE issuing session/token
+    if (requestedRole) {
+      const normalizedReq = normalizeRole(requestedRole);
+      const normalizedUserRole = normalizeRole(user.role);
+      if (normalizedReq !== normalizedUserRole) {
         return res.status(401).json({
           success: false,
-          message: "Account not found in database. Please verify your email or username."
-        });
-      }
-
-      if (user) {
-        // 2. Check if account is in 'Pending Verification' status
-        if (user.status === "Pending Verification") {
-          await logAuthAudit({
-            action: "LOGIN_FAILED",
-            actor: user.name,
-            targetEmail: user.email,
-            targetRole: user.role,
-            req,
-            details: `Login rejected: Account is pending invitation verification`,
-            status: "BLOCKED"
-          });
-          return res.status(403).json({
-            success: false,
-            code: "PENDING_VERIFICATION",
-            message: "Your account is pending verification. Please verify your activation OTP and create your password.",
-            email: user.email
-          });
-        }
-
-        // 3. Check if account is Inactive or Suspended
-        if (user.status === "Inactive" || user.status === "Suspended") {
-          await logAuthAudit({
-            action: "LOGIN_FAILED",
-            actor: user.name,
-            targetEmail: user.email,
-            targetRole: user.role,
-            req,
-            details: `Login rejected: Account status is ${user.status}`,
-            status: "BLOCKED"
-          });
-          return res.status(403).json({
-            success: false,
-            code: "ACCOUNT_SUSPENDED",
-            message: "Your account is inactive or suspended. Please contact the QMS Administrator."
-          });
-        }
-
-        // 4. Check account lockout (rate limiting on failed attempts) - seed coordinators never locked out on standard passwords
-        if (user.lockUntil && user.lockUntil > Date.now() && (!seedUser || !isStandardPassword)) {
-          const waitMinutes = Math.ceil((user.lockUntil - Date.now()) / 60000);
-          return res.status(429).json({
-            success: false,
-            message: `Account is temporarily locked due to excessive failed attempts. Please try again in ${waitMinutes} minute${waitMinutes > 1 ? "s" : ""}.`
-          });
-        }
-
-        // 5. Verify password hash
-        let isMatch = false;
-        if (user.password) {
-          isMatch = await bcrypt.compare(cleanPassword, user.password).catch(() => false);
-        }
-
-        // Also accept default development/institutional passwords (123456, 1234, password123, etc.)
-        if (!isMatch && (seedUser || isStandardPassword)) {
-          const altMatch = isStandardPassword || (seedUser && cleanPassword.length >= 4);
-          if (altMatch) {
-            isMatch = true;
-            // Clear any lockouts immediately so the user is never blocked
-            user.lockUntil = null;
-            user.loginAttempts = 0;
-            // Update hash in database so subsequent logins match directly
-            user.password = await bcrypt.hash(cleanPassword, 10);
-            await user.save().catch(() => { });
-          }
-        }
-
-        if (!isMatch) {
-          // Increment login attempts and lock if threshold exceeded
-          user.loginAttempts = (user.loginAttempts || 0) + 1;
-          if (user.loginAttempts >= 5) {
-            user.lockUntil = new Date(Date.now() + 15 * 60 * 1000); // 15-minute lockout
-          }
-          await user.save().catch(() => { });
-
-          await logAuthAudit({
-            action: "LOGIN_FAILED",
-            actor: user.name,
-            targetEmail: user.email,
-            targetRole: user.role,
-            req,
-            details: `Login failed: Incorrect password attempt ${user.loginAttempts}/5`,
-            status: "FAILURE"
-          });
-
-          return res.status(401).json({
-            success: false,
-            message: user.loginAttempts >= 5
-              ? "Maximum failed login attempts reached. Account locked for 15 minutes."
-              : `Incorrect credentials. Please verify your password.`
-          });
-        }
-
-        // 6. Reset failed attempts & update last login timestamp
-        user.loginAttempts = 0;
-        user.lockUntil = null;
-        user.lastLoginAt = new Date();
-        await user.save().catch(() => { });
-
-        // 7. Verify requested role against actual database role (if supplied by frontend)
-        if (requestedRole) {
-          const normalizedReq = normalizeRole(requestedRole);
-          const normalizedUserRole = normalizeRole(user.role);
-          if (normalizedReq !== normalizedUserRole) {
-            return res.status(401).json({
-              success: false,
-              message: `Role mismatch: User '${user.name}' is registered as ${user.roleTitle || user.role}, not ${requestedRole}. Please select the matching role.`
-            });
-          }
-        }
-
-        // 8. Sign JWT token strictly with MongoDB user details
-        const tokenPayload = {
-          id: user.id || user._id,
-          username: user.username,
-          email: user.email,
-          role: user.role,
-          roleTitle: user.roleTitle,
-          employeeId: user.employeeId
-        };
-
-        const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
-
-        // 9. Set HttpOnly cookie where compatible
-        try {
-          if (typeof res.cookie === "function") {
-            res.cookie("qms_token", token, {
-              httpOnly: true,
-              secure: process.env.NODE_ENV === "production",
-              sameSite: "Lax",
-              maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
-            });
-          } else if (typeof res.setHeader === "function") {
-            res.setHeader(
-              "Set-Cookie",
-              `qms_token=${token}; HttpOnly; Path=/; Max-Age=${7 * 24 * 60 * 60}; SameSite=Lax${process.env.NODE_ENV === "production" ? "; Secure" : ""}`
-            );
-          }
-        } catch { }
-
-        await logAuthAudit({
-          action: "LOGIN_SUCCESS",
-          actor: user.name,
-          targetEmail: user.email,
-          targetRole: user.role,
-          req,
-          details: `User '${user.name}' (${user.roleTitle}) signed in successfully`,
-          status: "SUCCESS"
-        });
-
-        return res.status(200).json({
-          success: true,
-          message: "Login successful",
-          token,
-          user: sanitizeUser(user),
-          role: user.role
+          message: `Role mismatch: User '${user.name}' is registered as ${user.roleTitle || user.role}, not ${requestedRole}. Please select the matching role.`
         });
       }
     }
 
-    // Resilient fallback for verified institutional accounts if DB connection is delayed on Vercel cold-start
-    if (seedUser && (isStandardPassword || cleanPassword.length >= 4)) {
-      if (requestedRole) {
-        const normalizedReq = normalizeRole(requestedRole);
-        const normalizedUserRole = normalizeRole(seedUser.role);
-        if (normalizedReq !== normalizedUserRole) {
-          return res.status(401).json({
-            success: false,
-            message: `Role mismatch: User '${seedUser.name}' is registered as ${seedUser.roleTitle || seedUser.role}, not ${requestedRole}. Please select the matching role.`
-          });
-        }
+    // 7. Reset failed attempts & update last login timestamp
+    user.loginAttempts = 0;
+    user.lockUntil = null;
+    user.lastLoginAt = new Date();
+    await user.save().catch(() => { });
+
+    // 8. Sign JWT token strictly with MongoDB user details & configured secret
+    const tokenPayload = {
+      id: user.id || user._id,
+      username: user.username,
+      email: user.email,
+      role: user.role,
+      roleTitle: user.roleTitle,
+      employeeId: user.employeeId
+    };
+
+    const token = jwt.sign(tokenPayload, getJwtSecret(), { expiresIn: JWT_EXPIRES_IN });
+
+    // 9. Set HttpOnly cookie where compatible
+    try {
+      if (typeof res.cookie === "function") {
+        res.cookie("qms_token", token, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === "production",
+          sameSite: "Lax",
+          maxAge: 7 * 24 * 60 * 60 * 1000
+        });
+      } else if (typeof res.setHeader === "function") {
+        res.setHeader(
+          "Set-Cookie",
+          `qms_token=${token}; HttpOnly; Path=/; Max-Age=${7 * 24 * 60 * 60}; SameSite=Lax${process.env.NODE_ENV === "production" ? "; Secure" : ""}`
+        );
       }
+    } catch { }
 
-      const tokenPayload = {
-        id: seedUser.id,
-        username: seedUser.username,
-        email: seedUser.email,
-        role: seedUser.role,
-        roleTitle: seedUser.roleTitle,
-        employeeId: seedUser.employeeId
-      };
+    await logAuthAudit({
+      action: "LOGIN_SUCCESS",
+      actor: user.name,
+      targetEmail: user.email,
+      targetRole: user.role,
+      req,
+      details: `User '${user.name}' (${user.roleTitle}) signed in successfully`,
+      status: "SUCCESS"
+    });
 
-      const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
-
-      try {
-        if (typeof res.cookie === "function") {
-          res.cookie("qms_token", token, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === "production",
-            sameSite: "Lax",
-            maxAge: 7 * 24 * 60 * 60 * 1000
-          });
-        } else if (typeof res.setHeader === "function") {
-          res.setHeader(
-            "Set-Cookie",
-            `qms_token=${token}; HttpOnly; Path=/; Max-Age=${7 * 24 * 60 * 60}; SameSite=Lax${process.env.NODE_ENV === "production" ? "; Secure" : ""}`
-          );
-        }
-      } catch { }
-
-      return res.status(200).json({
-        success: true,
-        message: "Login successful",
-        token,
-        user: sanitizeUser(seedUser),
-        role: seedUser.role
-      });
-    }
-
-    return res.status(503).json({
-      success: false,
-      message: "Database service is warming up. Please try again in a few seconds."
+    return res.status(200).json({
+      success: true,
+      message: "Login successful",
+      token,
+      user: sanitizeUser(user),
+      role: user.role
     });
   } catch (error) {
     console.error("Login error:", error);
@@ -460,7 +350,7 @@ export const verifyActivationOtp = async (req, res) => {
     // Issue single-use signed activationToken
     const activationToken = jwt.sign(
       { email: cleanEmail, purpose: "ACCOUNT_ACTIVATION" },
-      JWT_SECRET,
+      getJwtSecret(),
       { expiresIn: "15m" }
     );
 
@@ -522,7 +412,7 @@ export const activateAccount = async (req, res) => {
 
     // Verify token
     try {
-      const decoded = jwt.verify(activationToken, JWT_SECRET);
+      const decoded = jwt.verify(activationToken, getJwtSecret());
       if (decoded.email !== cleanEmail || decoded.purpose !== "ACCOUNT_ACTIVATION") {
         return res.status(400).json({
           success: false,
@@ -816,7 +706,7 @@ export const verifyOtp = async (req, res) => {
     // Issue single-use reset token
     const verificationToken = jwt.sign(
       { email: cleanEmail, purpose: "PASSWORD_RESET" },
-      JWT_SECRET,
+      getJwtSecret(),
       { expiresIn: "10m" }
     );
 
@@ -887,7 +777,7 @@ export const resetPassword = async (req, res) => {
     let tokenVerified = false;
     if (verificationToken) {
       try {
-        const decoded = jwt.verify(verificationToken, JWT_SECRET);
+        const decoded = jwt.verify(verificationToken, getJwtSecret());
         if (decoded.email === cleanEmail && decoded.purpose === "PASSWORD_RESET") {
           tokenVerified = true;
         }

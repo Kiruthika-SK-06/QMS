@@ -21,43 +21,43 @@ import {
   archiveMRM,
   deleteMRM
 } from "../controllers/mrmController.js";
-import { authenticateToken } from "../middleware/authMiddleware.js";
+import { authenticateToken, requireRole } from "../middleware/authMiddleware.js";
 import { upload } from "../utils/upload.js";
 
 const router = express.Router();
 
-router.get("/", getAllMRMs);
-router.post("/sync", syncMRMs);
-router.get("/:id", getMRMById);
-router.post("/", authenticateToken, createMRM);
+router.get("/", authenticateToken, getAllMRMs);
+router.post("/sync", authenticateToken, syncMRMs);
+router.get("/:id", authenticateToken, getMRMById);
+router.post("/", authenticateToken, requireRole("qm"), createMRM);
 
-// Approval request endpoints
-router.post("/:id/request-approval", authenticateToken, requestApproval);
-router.post("/:id/submit-approval", authenticateToken, requestApproval);
-router.put("/:id/submit-approval", authenticateToken, requestApproval);
+// Approval request endpoints (QMS Coordinator)
+router.post("/:id/request-approval", authenticateToken, requireRole("qm"), requestApproval);
+router.post("/:id/submit-approval", authenticateToken, requireRole("qm"), requestApproval);
+router.put("/:id/submit-approval", authenticateToken, requireRole("qm"), requestApproval);
 
-// Decision endpoints (Team Head or Internal Auditor)
-router.post("/:id/approve", authenticateToken, approveMRM);
-router.post("/:id/request-changes", authenticateToken, requestChangesMRM);
-router.post("/:id/reject", authenticateToken, rejectMRM);
-router.post("/:id/resubmit", authenticateToken, resubmitMRM);
+// Decision endpoints (Trust Head or Internal Auditor)
+router.post("/:id/approve", authenticateToken, requireRole("Head", "auditor"), approveMRM);
+router.post("/:id/request-changes", authenticateToken, requireRole("Head", "auditor"), requestChangesMRM);
+router.post("/:id/reject", authenticateToken, requireRole("Head", "auditor"), rejectMRM);
+router.post("/:id/resubmit", authenticateToken, requireRole("qm"), resubmitMRM);
 
-// Email notification sharing endpoint
-router.post("/:id/share-email", authenticateToken, shareMeetingEmail);
-router.post("/:id/share", authenticateToken, shareMeetingEmail);
+// Email notification sharing endpoint (QMS Coordinator)
+router.post("/:id/share-email", authenticateToken, requireRole("qm"), shareMeetingEmail);
+router.post("/:id/share", authenticateToken, requireRole("qm"), shareMeetingEmail);
 
 // Minutes of Meeting (MoM) file upload & download
-router.post("/:id/upload-mom", authenticateToken, upload.single("file"), uploadMoMFile);
-router.post("/:id/mom", authenticateToken, upload.single("file"), uploadMoMFile);
-router.put("/:id/mom", authenticateToken, upload.single("file"), uploadMoMFile);
-router.get("/:id/mom-download", downloadMoMFile);
+router.post("/:id/upload-mom", authenticateToken, requireRole("qm"), upload.single("file"), uploadMoMFile);
+router.post("/:id/mom", authenticateToken, requireRole("qm"), upload.single("file"), uploadMoMFile);
+router.put("/:id/mom", authenticateToken, requireRole("qm"), upload.single("file"), uploadMoMFile);
+router.get("/:id/mom-download", authenticateToken, downloadMoMFile);
 
 // Utility endpoints
-router.post("/:id/schedule", authenticateToken, scheduleMRM);
-router.put("/:id/schedule", authenticateToken, scheduleMRM);
-router.put("/:id", authenticateToken, updateMRM);
+router.post("/:id/schedule", authenticateToken, requireRole("qm"), scheduleMRM);
+router.put("/:id/schedule", authenticateToken, requireRole("qm"), scheduleMRM);
+router.put("/:id", authenticateToken, requireRole("qm"), updateMRM);
 router.post("/:id/acknowledge", authenticateToken, acknowledgeMRM);
-router.post("/:id/archive", authenticateToken, archiveMRM);
-router.delete("/:id", authenticateToken, deleteMRM);
+router.post("/:id/archive", authenticateToken, requireRole("qm"), archiveMRM);
+router.delete("/:id", authenticateToken, requireRole("qm"), deleteMRM);
 
 export default router;

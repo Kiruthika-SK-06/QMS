@@ -4,7 +4,7 @@ import { authenticateToken } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-router.get("/", getAllActivities);
+router.get("/", authenticateToken, getAllActivities);
 router.post("/", authenticateToken, addActivity);
 
 export default router;

@@ -11,28 +11,28 @@ import {
   deleteDocument,
   updateDocument
 } from "../controllers/documentController.js";
-import { authenticateToken } from "../middleware/authMiddleware.js";
+import { authenticateToken, requireRole } from "../middleware/authMiddleware.js";
 import { upload } from "../utils/upload.js";
 
 const router = express.Router();
 
-// Read-only routes
-router.get("/", getAllDocuments);
-router.get("/:id", getDocumentById);
-router.get("/:id/download", downloadDocument);
+// Authenticated read routes
+router.get("/", authenticateToken, getAllDocuments);
+router.get("/:id", authenticateToken, getDocumentById);
+router.get("/:id/download", authenticateToken, downloadDocument);
 
-// Creation and upload routes
-router.post("/", authenticateToken, createDocument);
-router.post("/upload", authenticateToken, upload.single("file"), uploadDocument);
+// Creation and upload routes (Course Coordinator or QMS Coordinator)
+router.post("/", authenticateToken, requireRole("qm", "owner"), createDocument);
+router.post("/upload", authenticateToken, requireRole("qm", "owner"), upload.single("file"), uploadDocument);
 
-// Versioning routes
-router.post("/:id/versions", authenticateToken, createNewVersion);
-router.post("/:id/versions/upload", authenticateToken, upload.single("file"), uploadDocumentVersion);
+// Versioning routes (Course Coordinator or QMS Coordinator)
+router.post("/:id/versions", authenticateToken, requireRole("qm", "owner"), createNewVersion);
+router.post("/:id/versions/upload", authenticateToken, requireRole("qm", "owner"), upload.single("file"), uploadDocumentVersion);
 
-// Update, status, and delete
-router.patch("/:id/status", authenticateToken, updateDocumentStatus);
-router.put("/:id", authenticateToken, updateDocument);
-router.patch("/:id", authenticateToken, updateDocument);
-router.delete("/:id", authenticateToken, deleteDocument);
+// Update, status approval, and administrative delete
+router.patch("/:id/status", authenticateToken, requireRole("qm", "Head"), updateDocumentStatus);
+router.put("/:id", authenticateToken, requireRole("qm", "owner"), updateDocument);
+router.patch("/:id", authenticateToken, requireRole("qm", "owner"), updateDocument);
+router.delete("/:id", authenticateToken, requireRole("qm"), deleteDocument);
 
 export default router;

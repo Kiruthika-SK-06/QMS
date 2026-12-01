@@ -7,6 +7,7 @@ import { ExternalAudit } from "../models/ExternalAudit.js";
 import { Notification } from "../models/Notification.js";
 import { Activity } from "../models/Activity.js";
 import { broadcastRealtimeEvent } from "../utils/realtime.js";
+import { getJwtSecret } from "../config/jwt.js";
 
 const externalAuditData = [];
 const notificationsData = [];
@@ -153,21 +154,17 @@ export const sortExternalAuditsList = (list) => {
 export const getAllExternalAudits = async (req, res) => {
   try {
     await loadFromDisk();
-    const { status, stage, role } = req.query;
-    let userRole = role;
+    const { status, stage } = req.query;
+    let userRole = req.user?.role;
 
-    if (!userRole && req.headers?.["authorization"]) {
+    if (!userRole && req.headers?.["authorization"]?.startsWith("Bearer ")) {
       try {
         const token = req.headers["authorization"].split(" ")[1];
-        if (token && token.startsWith("session-token-")) {
-          userRole = token.split("-")[2];
-        } else if (token) {
-          const decoded = jwt.verify(token, process.env.JWT_SECRET || "qms_jwt_secret_key_super_secure_2026");
-          if (decoded) userRole = decoded.role;
-        }
+        const decoded = jwt.verify(token, getJwtSecret());
+        if (decoded) userRole = decoded.role;
       } catch { }
     }
-    userRole = (req.user?.role || req.headers?.["x-user-role"] || req.headers?.["x-demo-role"] || userRole || "").toLowerCase();
+    userRole = (userRole || "").toLowerCase();
 
     let list = [...externalAuditData];
 

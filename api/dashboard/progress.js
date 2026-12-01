@@ -1,5 +1,6 @@
 import { connectDB } from "../../backend/config/db.js";
 import { getDynamicProgress } from "../../backend/controllers/dashboardController.js";
+import { authenticateToken } from "../../backend/middleware/authMiddleware.js";
 
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -16,5 +17,5 @@ export default async function handler(req, res) {
     console.warn("DB connect warning in progress handler:", err.message);
   }
 
-  return getDynamicProgress(req, res);
+  return authenticateToken(req, res, () => getDynamicProgress(req, res));
 }

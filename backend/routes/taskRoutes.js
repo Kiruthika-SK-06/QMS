@@ -7,16 +7,16 @@ import {
   updateTask,
   deleteTask
 } from "../controllers/taskController.js";
-import { authenticateToken } from "../middleware/authMiddleware.js";
+import { authenticateToken, requireRole } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-router.get("/", getAllTasks);
-router.get("/:id", getTaskById);
-router.post("/", authenticateToken, createTask);
-router.patch("/:id/status", authenticateToken, updateTaskStatus);
-router.put("/:id", authenticateToken, updateTask);
-router.patch("/:id", authenticateToken, updateTask);
-router.delete("/:id", authenticateToken, deleteTask);
+router.get("/", authenticateToken, getAllTasks);
+router.get("/:id", authenticateToken, getTaskById);
+router.post("/", authenticateToken, requireRole("qm", "owner"), createTask);
+router.patch("/:id/status", authenticateToken, requireRole("qm", "owner"), updateTaskStatus);
+router.put("/:id", authenticateToken, requireRole("qm", "owner"), updateTask);
+router.patch("/:id", authenticateToken, requireRole("qm", "owner"), updateTask);
+router.delete("/:id", authenticateToken, requireRole("qm", "owner"), deleteTask);
 
 export default router;

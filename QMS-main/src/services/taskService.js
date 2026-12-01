@@ -1,14 +1,24 @@
 // Task service for QMS Backend API
 const API_BASE = "/api/tasks";
 
+const getAuthHeaders = (token, extra = {}) => {
+  const activeToken = token || (typeof localStorage !== "undefined" ? localStorage.getItem("qms_token") : null);
+  return {
+    ...extra,
+    ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {})
+  };
+};
+
 export const taskService = {
   /**
    * Fetch all tasks
    */
-  async fetchTasks(params = {}) {
+  async fetchTasks(params = {}, token) {
     const query = new URLSearchParams(params).toString();
     const url = query ? `${API_BASE}?${query}` : API_BASE;
-    const res = await fetch(url);
+    const res = await fetch(url, {
+      headers: getAuthHeaders(token)
+    });
     if (!res.ok) throw new Error("Failed to load tasks");
     const data = await res.json();
     return data.tasks || [];

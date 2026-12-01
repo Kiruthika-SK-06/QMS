@@ -81,11 +81,17 @@ export function saveStoredExternalAudits(audits) {
       channel.close();
     } catch { }
 
-    syncBackground(`${API_BASE}/sync`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ audits: sorted })
-    });
+    const activeToken = typeof localStorage !== "undefined" ? localStorage.getItem("qms_token") : null;
+    if (activeToken) {
+      syncBackground(`${API_BASE}/sync`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${activeToken}`
+        },
+        body: JSON.stringify({ audits: sorted })
+      });
+    }
   } catch (e) {
     console.warn("Error saving qms_external_audits to localStorage", e);
   }

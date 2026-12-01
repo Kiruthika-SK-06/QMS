@@ -6,6 +6,7 @@ import mongoose from "mongoose";
 import { Audit } from "../models/Audit.js";
 import { Notification } from "../models/Notification.js";
 import { broadcastRealtimeEvent } from "../utils/realtime.js";
+import { getJwtSecret } from "../config/jwt.js";
 
 const auditData = [];
 const notificationsData = [];
@@ -140,21 +141,19 @@ export const syncAudits = (req, res) => {
 export const getAllAudits = (req, res) => {
   try {
     loadAuditsFromDisk();
-    const { role } = req.query;
-    let userRole = role;
+    let userRole = req.user?.role;
     let userName = req.user?.name;
 
-    if (!userRole && req.headers["authorization"]) {
+    if (!userRole && req.headers["authorization"]?.startsWith("Bearer ")) {
       try {
         const token = req.headers["authorization"].split(" ")[1];
-        const decoded = jwt.verify(token, process.env.JWT_SECRET || "qms_jwt_secret_key_super_secure_2026");
+        const decoded = jwt.verify(token, getJwtSecret());
         if (decoded) {
           userRole = decoded.role;
           userName = decoded.name;
         }
       } catch (e) { }
     }
-    userRole = req.user?.role || userRole;
 
     let list = [...auditData];
 
@@ -350,9 +349,8 @@ export const confirmSchedule = (req, res) => {
       return res.status(404).json({ success: false, message: "Internal Audit not found" });
     }
 
-    const isTrustHeadUser = req.user?.role?.toLowerCase() === "head";
-    const userName = isTrustHeadUser ? (req.user?.name || "Trust Head") : (req.body?.confirmedBy || "Trust Head");
-    const userRole = "Trust Head";
+    const userName = req.user?.name || "Trust Head";
+    const userRole = req.user?.roleTitle || "Trust Head";
     const remarks = req.body?.remarks || "Audit schedule ratified and authorized for execution.";
 
     audit.trustHeadConfirmation = {

@@ -1,14 +1,24 @@
 // Document service for QMS Backend API
 const API_BASE = "/api/documents";
 
+const getAuthHeaders = (token, extra = {}) => {
+  const activeToken = token || (typeof localStorage !== "undefined" ? localStorage.getItem("qms_token") : null);
+  return {
+    ...extra,
+    ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {})
+  };
+};
+
 export const documentService = {
   /**
    * Fetch all documents with optional filters
    */
-  async fetchDocuments(params = {}) {
+  async fetchDocuments(params = {}, token) {
     const query = new URLSearchParams(params).toString();
     const url = query ? `${API_BASE}?${query}` : API_BASE;
-    const res = await fetch(url);
+    const res = await fetch(url, {
+      headers: getAuthHeaders(token)
+    });
     if (!res.ok) throw new Error("Failed to load documents");
     const data = await res.json();
     return data.documents || [];
@@ -17,8 +27,10 @@ export const documentService = {
   /**
    * Fetch single document with version history and related tasks
    */
-  async getDocumentById(id) {
-    const res = await fetch(`${API_BASE}/${id}`);
+  async getDocumentById(id, token) {
+    const res = await fetch(`${API_BASE}/${id}`, {
+      headers: getAuthHeaders(token)
+    });
     if (!res.ok) throw new Error("Failed to load document");
     return await res.json();
   },
@@ -139,9 +151,26 @@ export const documentService = {
   },
 
   /**
-   * Download controlled document text extract
+   * Download controlled document securely with JWT authorization
    */
-  downloadDocument(id) {
-    window.open(`${API_BASE}/${id}/download`, "_blank");
+  async downloadDocument(id, token) {
+    const res = await fetch(`${API_BASE}/${id}/download`, {
+      headers: getAuthHeaders(token)
+    });
+    if (!res.ok) {
+      throw new Error("Unauthorized or failed to download document");
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get("Content-Disposition") || "";
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    const filename = match?.[1] || `${id}_document.txt`;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   }
 };

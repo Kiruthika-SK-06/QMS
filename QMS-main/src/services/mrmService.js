@@ -87,11 +87,17 @@ export function saveStoredMRMs(mrms) {
     } catch { }
 
     // Cross-tab and server sync so other user accounts / tabs immediately receive new MRMs
-    syncBackground(`${API_BASE}/sync`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mrms: sorted })
-    });
+    const activeToken = typeof localStorage !== "undefined" ? localStorage.getItem("qms_token") : null;
+    if (activeToken) {
+      syncBackground(`${API_BASE}/sync`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${activeToken}`
+        },
+        body: JSON.stringify({ mrms: sorted })
+      });
+    }
   } catch (e) {
     console.warn("Error saving qms_mrms to localStorage", e);
   }

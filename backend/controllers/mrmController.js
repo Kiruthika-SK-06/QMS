@@ -8,6 +8,7 @@ import { Notification } from "../models/Notification.js";
 import { Activity } from "../models/Activity.js";
 import { User } from "../models/User.js";
 import { broadcastRealtimeEvent } from "../utils/realtime.js";
+import { getJwtSecret } from "../config/jwt.js";
 
 const mrmData = [];
 const notificationsData = [];
@@ -139,22 +140,17 @@ export const syncMRMs = (req, res) => {
 export const getAllMRMs = (req, res) => {
   try {
     loadMRMFromDisk();
-    const { status, stage, role } = req.query;
-    let userRole = role;
+    const { status, stage } = req.query;
+    let userRole = req.user?.role;
 
-    // Resolve user role from token or explicit headers
-    if (!userRole && req.headers["authorization"]) {
+    if (!userRole && req.headers["authorization"]?.startsWith("Bearer ")) {
       try {
         const token = req.headers["authorization"].split(" ")[1];
-        if (token && token.startsWith("session-token-")) {
-          userRole = token.split("-")[2];
-        } else if (token) {
-          const decoded = jwt.verify(token, process.env.JWT_SECRET || "qms_jwt_secret_key_super_secure_2026");
-          if (decoded) userRole = decoded.role;
-        }
+        const decoded = jwt.verify(token, getJwtSecret());
+        if (decoded) userRole = decoded.role;
       } catch { }
     }
-    userRole = (req.user?.role || req.headers["x-user-role"] || req.headers["x-demo-role"] || userRole || "").toLowerCase();
+    userRole = (userRole || "").toLowerCase();
 
     let list = [...mrmData];
 
@@ -515,10 +511,10 @@ export const approveMRM = async (req, res) => {
     const isTeamHead = userRole === "Head";
     const isAuditor = userRole === "auditor";
 
-    if (!isTeamHead && !isAuditor && userRole !== "qm") {
+    if (!isTeamHead && !isAuditor) {
       return res.status(403).json({
         success: false,
-        message: "Unauthorized: Only Team Head or Internal Auditor can approve the MRM plan."
+        message: "Unauthorized: Only Trust Head or Internal Auditor can approve the MRM plan."
       });
     }
 
@@ -533,7 +529,7 @@ export const approveMRM = async (req, res) => {
       };
     }
 
-    if (isTeamHead || (!isAuditor && userRole === "qm")) {
+    if (isTeamHead) {
       mrm.approvals.teamHead = {
         status: "Approved",
         decision: "Approved",

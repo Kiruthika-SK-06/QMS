@@ -1,12 +1,17 @@
 import { connectDB } from "../../backend/config/db.js";
+import { authenticateToken } from "../../backend/middleware/authMiddleware.js";
 import {
   login,
   getMe,
   forgotPassword,
   verifyOtp,
+  resendOtp,
   resetPassword,
   verifyActivationOtp,
-  activateAccount
+  resendActivationOtp,
+  activateAccount,
+  changePassword,
+  logout
 } from "../../backend/controllers/authController.js";
 
 export default async function handler(req, res) {
@@ -18,7 +23,6 @@ export default async function handler(req, res) {
     return res.status(200).end();
   }
 
-  // Ensure DB connected
   try {
     await connectDB();
   } catch (err) {
@@ -40,15 +44,23 @@ export default async function handler(req, res) {
   if (action === "login") {
     return login(req, res);
   } else if (action === "me") {
-    return getMe(req, res);
+    return authenticateToken(req, res, () => getMe(req, res));
+  } else if (action === "change-password") {
+    return authenticateToken(req, res, () => changePassword(req, res));
+  } else if (action === "logout") {
+    return logout(req, res);
   } else if (action === "forgot-password") {
     return forgotPassword(req, res);
   } else if (action === "verify-otp") {
     return verifyOtp(req, res);
+  } else if (action === "resend-otp") {
+    return resendOtp(req, res);
   } else if (action === "reset-password") {
     return resetPassword(req, res);
   } else if (action === "verify-activation-otp") {
     return verifyActivationOtp(req, res);
+  } else if (action === "resend-activation-otp") {
+    return resendActivationOtp(req, res);
   } else if (action === "activate-account") {
     return activateAccount(req, res);
   }

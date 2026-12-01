@@ -1,5 +1,6 @@
 import { connectDB } from "../../backend/config/db.js";
 import { getDashboardStats } from "../../backend/controllers/dashboardController.js";
+import { authenticateToken } from "../../backend/middleware/authMiddleware.js";
 
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -16,5 +17,5 @@ export default async function handler(req, res) {
     console.warn("DB connect warning in stats handler:", err.message);
   }
 
-  return getDashboardStats(req, res);
+  return authenticateToken(req, res, () => getDashboardStats(req, res));
 }
