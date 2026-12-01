@@ -7,10 +7,10 @@ import { ExternalAudit } from "../models/ExternalAudit.js";
 import { Notification } from "../models/Notification.js";
 import { Activity } from "../models/Activity.js";
 import { broadcastRealtimeEvent } from "../utils/realtime.js";
+import { persistNotification } from "../utils/persistNotification.js";
 import { getJwtSecret } from "../config/jwt.js";
 
 const externalAuditData = [];
-const notificationsData = [];
 const activitiesData = [];
 
 const TMP_EXTERNAL_AUDIT_STORE = path.join(os.tmpdir(), "qms_external_audits_store.json");
@@ -332,14 +332,10 @@ export const logIncomingExternalAuditSchedule = async (req, res) => {
     await saveToDisk(newAudit);
 
     // Push notification to QMS Coordinator confirming logging
-    notificationsData.unshift({
-      id: Date.now(),
+    await persistNotification({
       title: "External Audit Schedule Logged",
       text: `Incoming audit schedule from ${auditorName} (${agencyName}) logged. You can now share it to Course Coordinators, Trust Head, and Internal Auditor.`,
-      time: "Just now",
-      targetRole: "qm",
-      read: false,
-      createdAt: new Date().toISOString()
+      targetRole: "qm"
     });
 
     activitiesData.unshift({
@@ -412,17 +408,13 @@ export const shareExternalAuditSchedule = async (req, res) => {
 
     // Broadcast notifications to all stakeholders
     const roles = ["Head", "owner", "auditor"];
-    roles.forEach((r, idx) => {
-      notificationsData.unshift({
-        id: Date.now() + idx,
+    for (const r of roles) {
+      await persistNotification({
         title: "Official External Audit Scheduled",
         text: `QMS Coordinator shared External Audit details for "${audit.title}" on ${audit.scheduledDate} at ${audit.scheduledTime}. Auditor will visit the campus in person.`,
-        time: "Just now",
-        targetRole: r,
-        read: false,
-        createdAt: new Date().toISOString()
+        targetRole: r
       });
-    });
+    }
 
     activitiesData.unshift({
       id: `ACT-${Date.now()}`,
@@ -511,14 +503,10 @@ export const uploadExternalAuditNCDocs = async (req, res) => {
     await saveToDisk(audit);
 
     // Push notification to Course Coordinators ONLY (user requirement)
-    notificationsData.unshift({
-      id: Date.now(),
+    await persistNotification({
       title: "Scanned External Audit NC Document Issued",
       text: `External Auditor handed paper Non-Conformance document during campus audit. QMS Coordinator uploaded scanned copy for Course Coordinators only. Please download and close NC.`,
-      time: "Just now",
-      targetRole: "owner",
-      read: false,
-      createdAt: new Date().toISOString()
+      targetRole: "owner"
     });
 
     activitiesData.unshift({
@@ -599,14 +587,10 @@ export const closeCourseCoordinatorNC = async (req, res) => {
     await saveToDisk(audit);
 
     // Push notification to QMS Coordinator
-    notificationsData.unshift({
-      id: Date.now(),
+    await persistNotification({
       title: "Course Coordinator Closed NC Document",
       text: `${actorName} completed corrective actions and closed the NC document for "${audit.title}". External Auditor can now approve via email or direct office visit.`,
-      time: "Just now",
-      targetRole: "qm",
-      read: false,
-      createdAt: new Date().toISOString()
+      targetRole: "qm"
     });
 
     activitiesData.unshift({
@@ -699,17 +683,13 @@ export const closeExternalAuditProcess = async (req, res) => {
     await saveToDisk(audit);
 
     // Broadcast celebration notification to ALL stakeholders
-    ["Head", "owner", "qm", "auditor"].forEach((r, idx) => {
-      notificationsData.unshift({
-        id: Date.now() + idx,
+    for (const r of ["Head", "owner", "qm", "auditor"]) {
+      await persistNotification({
         title: "External Audit Successfully Closed - ISO 9001 Certified!",
         text: `External Auditor approved "${audit.title}" (${mode}) with Certificate ${certNum}. The entire process is officially closed by QMS Coordinator.`,
-        time: "Just now",
-        targetRole: r,
-        read: false,
-        createdAt: new Date().toISOString()
+        targetRole: r
       });
-    });
+    }
 
     activitiesData.unshift({
       id: `ACT-${Date.now()}`,

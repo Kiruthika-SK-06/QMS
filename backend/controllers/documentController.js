@@ -6,21 +6,10 @@ import { Notification } from "../models/Notification.js";
 import { broadcastRealtimeEvent } from "../utils/realtime.js";
 import { documentsData } from "../data/documents.js";
 import { saveItem, updateItem, deleteItem, recordActivity } from "../config/storageEngine.js";
+import { persistNotification } from "../utils/persistNotification.js";
 
 // Helper to log notification
-const logNotification = async (entry) => {
-  if (mongoose.connection.readyState === 1) {
-    try {
-      await Notification.create({
-        ...entry,
-        id: entry.id || `NOTIF-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        createdAt: entry.createdAt || new Date().toISOString()
-      });
-    } catch (err) {
-      console.warn("Notification DB log error:", err.message);
-    }
-  }
-};
+const logNotification = async (entry) => persistNotification(entry);
 
 // GET /api/documents
 export const getAllDocuments = async (req, res) => {

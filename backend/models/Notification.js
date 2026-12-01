@@ -17,12 +17,17 @@ const notificationSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-notificationSchema.pre("save", function (next) {
+notificationSchema.pre("validate", async function () {
   if (!this.text && this.message) this.text = this.message;
   if (!this.message && this.text) this.message = this.text;
-  if (!this.targetRole && this.role) this.targetRole = this.role;
-  if (!this.role && this.targetRole) this.role = this.targetRole;
-  next();
+  if (this.isModified("targetRole") && !this.isModified("role")) {
+    this.role = this.targetRole;
+  } else if (this.isModified("role") && !this.isModified("targetRole")) {
+    this.targetRole = this.role;
+  } else {
+    if (!this.targetRole && this.role) this.targetRole = this.role;
+    if (!this.role && this.targetRole) this.role = this.targetRole;
+  }
 });
 
 export const Notification = mongoose.models.Notification || mongoose.model("Notification", notificationSchema);

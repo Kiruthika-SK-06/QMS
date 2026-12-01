@@ -11,7 +11,8 @@ import {
   resendActivationOtp,
   activateAccount,
   changePassword,
-  logout
+  logout,
+  bootstrapFirstAdmin
 } from "../../backend/controllers/authController.js";
 
 export default async function handler(req, res) {
@@ -63,6 +64,8 @@ export default async function handler(req, res) {
     return resendActivationOtp(req, res);
   } else if (action === "activate-account") {
     return activateAccount(req, res);
+  } else if (action === "bootstrap") {
+    return bootstrapFirstAdmin(req, res);
   }
 
   return res.status(404).json({ success: false, message: `Auth action '${action}' not found` });

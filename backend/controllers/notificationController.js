@@ -2,22 +2,28 @@ import mongoose from "mongoose";
 import { Notification } from "../models/Notification.js";
 import { notificationsData } from "../data/notifications.js";
 
+const buildRoleVisibilityFilter = (rawRole) => {
+  const role = String(rawRole || "").trim().toLowerCase();
+  if (!role || role === "head" || role === "admin") {
+    return null;
+  }
+  return [
+    { targetRole: "all" },
+    { targetRole: role },
+    { role: role },
+    { targetRole: { $exists: false } }
+  ];
+};
+
 // GET /api/notifications
 export const getAllNotifications = async (req, res) => {
   try {
     const role = (req.user?.role || "").toLowerCase();
+    const roleOr = buildRoleVisibilityFilter(role);
 
     if (mongoose.connection.readyState === 1) {
       try {
-        const query = {};
-        if (role && role !== "head" && role !== "admin") {
-          query.$or = [
-            { targetRole: "all" },
-            { targetRole: role },
-            { role: role },
-            { targetRole: { $exists: false } }
-          ];
-        }
+        const query = roleOr ? { $or: roleOr } : {};
 
         const notifications = await Notification.find(query).sort({ createdAt: -1 }).limit(50).lean();
         if (notifications && notifications.length > 0) {
@@ -34,7 +40,7 @@ export const getAllNotifications = async (req, res) => {
     }
 
     let filtered = [...notificationsData];
-    if (role && role !== "head" && role !== "admin") {
+    if (roleOr) {
       filtered = filtered.filter(
         (n) => !n.targetRole || n.targetRole === "all" || n.targetRole === role || n.role === role
       );
@@ -54,24 +60,44 @@ export const getAllNotifications = async (req, res) => {
 // PATCH /api/notifications/:id/read
 export const markNotificationRead = async (req, res) => {
   try {
+    const rawId = String(req.params.id || "").trim();
+    const numericId = /^\d+$/.test(rawId) ? Number(rawId) : null;
+    const role = (req.user?.role || "").toLowerCase();
+    const roleOr = buildRoleVisibilityFilter(role);
+
+    const idOr = [{ id: rawId }];
+    if (numericId !== null && Number.isSafeInteger(numericId)) {
+      idOr.push({ id: numericId });
+    }
+    if (mongoose.isValidObjectId(rawId)) {
+      idOr.push({ _id: rawId });
+    }
+
     let notif = null;
     if (mongoose.connection.readyState === 1) {
       try {
+        const filter = roleOr ? { $and: [{ $or: idOr }, { $or: roleOr }] } : { $or: idOr };
         notif = await Notification.findOneAndUpdate(
-          { $or: [{ id: req.params.id }, { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : null }] },
+          filter,
           { read: true },
-          { new: true }
+          { returnDocument: "after" }
         );
-      } catch (err) {}
+      } catch (err) {
+        console.warn("markNotificationRead DB error:", err.message);
+      }
     }
 
-    const memNotif = notificationsData.find((n) => n.id === req.params.id);
+    const memNotif = notificationsData.find((n) => String(n.id) === rawId);
     if (memNotif) {
       memNotif.read = true;
       if (!notif) notif = memNotif;
     }
 
-    res.json({ success: true, notification: notif || { id: req.params.id, read: true } });
+    if (!notif && mongoose.connection.readyState === 1) {
+      return res.status(404).json({ success: false, message: "Notification not found" });
+    }
+
+    res.json({ success: true, notification: notif || { id: rawId, read: true } });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -80,17 +106,27 @@ export const markNotificationRead = async (req, res) => {
 // POST /api/notifications/mark-all-read
 export const markAllNotificationsRead = async (req, res) => {
   try {
+    const role = (req.user?.role || "").toLowerCase();
+    const roleOr = buildRoleVisibilityFilter(role);
+    let modifiedCount = 0;
+
     if (mongoose.connection.readyState === 1) {
       try {
-        await Notification.updateMany({ read: false }, { read: true });
-      } catch (err) {}
+        const filter = roleOr ? { read: false, $or: roleOr } : { read: false };
+        const result = await Notification.updateMany(filter, { read: true });
+        modifiedCount = result?.modifiedCount || 0;
+      } catch (err) {
+        console.warn("markAllNotificationsRead DB error:", err.message);
+      }
     }
 
     notificationsData.forEach((n) => {
-      n.read = true;
+      if (!roleOr || !n.targetRole || n.targetRole === "all" || n.targetRole === role || n.role === role) {
+        n.read = true;
+      }
     });
 
-    res.json({ success: true, message: "All notifications marked as read" });
+    res.json({ success: true, modifiedCount, message: "All notifications marked as read" });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

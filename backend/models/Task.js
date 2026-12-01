@@ -20,12 +20,12 @@ const taskSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-taskSchema.pre("save", function (next) {
+// Pre-validate synchronization hook so assignedTo/employee and due/dueDate aliases satisfy validation
+taskSchema.pre("validate", async function () {
   if (!this.assignedTo && this.employee) this.assignedTo = this.employee;
   if (!this.employee && this.assignedTo) this.employee = this.assignedTo;
   if (!this.dueDate && this.due) this.dueDate = this.due;
   if (!this.due && this.dueDate) this.due = this.dueDate;
-  next();
 });
 
 export const Task = mongoose.models.Task || mongoose.model("Task", taskSchema);

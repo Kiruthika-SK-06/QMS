@@ -45,13 +45,12 @@ const documentSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Pre-save synchronization hook
-documentSchema.pre("save", function (next) {
+// Pre-validate synchronization hook so title/name and version aliases satisfy validation
+documentSchema.pre("validate", async function () {
   if (!this.title && this.name) this.title = this.name;
   if (!this.name && this.title) this.name = this.title;
   if (!this.currentVersion && this.version) this.currentVersion = this.version;
   if (!this.version && this.currentVersion) this.version = this.currentVersion;
-  next();
 });
 
 export const Document = mongoose.models.Document || mongoose.model("Document", documentSchema);

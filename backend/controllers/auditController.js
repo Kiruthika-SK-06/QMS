@@ -6,10 +6,10 @@ import mongoose from "mongoose";
 import { Audit } from "../models/Audit.js";
 import { Notification } from "../models/Notification.js";
 import { broadcastRealtimeEvent } from "../utils/realtime.js";
+import { persistNotification } from "../utils/persistNotification.js";
 import { getJwtSecret } from "../config/jwt.js";
 
 const auditData = [];
-const notificationsData = [];
 
 const TMP_STORE_PATH = path.join(os.tmpdir(), "qms_audits_store.json");
 
@@ -89,22 +89,9 @@ const formatNow = () => {
   return d.toISOString().replace("T", " ").substring(0, 19);
 };
 
-// Helper to push system notifications
-const pushNotification = (title, text, targetRole = "all") => {
-  const id = Date.now() + Math.floor(Math.random() * 1000);
-  const notif = {
-    id,
-    title,
-    text,
-    time: "Just now",
-    targetRole,
-    read: false,
-    createdAt: new Date().toISOString()
-  };
-  notificationsData.unshift(notif);
-  broadcastRealtimeEvent("new_notification", notif);
-  return notif;
-};
+// Helper to persist and broadcast system notifications
+const pushNotification = (title, text, targetRole = "all") =>
+  persistNotification({ title, text, targetRole }, { broadcast: true });
 
 // POST /api/audit/sync - Client-driven sync to ensure serverless containers never lose newly scheduled audits
 export const syncAudits = (req, res) => {

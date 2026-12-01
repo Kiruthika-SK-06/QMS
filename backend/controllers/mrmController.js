@@ -8,10 +8,10 @@ import { Notification } from "../models/Notification.js";
 import { Activity } from "../models/Activity.js";
 import { User } from "../models/User.js";
 import { broadcastRealtimeEvent } from "../utils/realtime.js";
+import { persistNotification } from "../utils/persistNotification.js";
 import { getJwtSecret } from "../config/jwt.js";
 
 const mrmData = [];
-const notificationsData = [];
 const activitiesData = [];
 
 const TMP_MRM_STORE = path.join(os.tmpdir(), "qms_mrm_store.json");
@@ -240,7 +240,7 @@ export const getMRMById = (req, res) => {
 };
 
 // POST /api/mrm - QMS Coordinator plans MRM (and optionally requests dual approvals)
-export const createMRM = (req, res) => {
+export const createMRM = async (req, res) => {
   try {
     loadMRMFromDisk();
     const userRole = (req.user?.role || req.headers["x-user-role"] || req.headers["x-demo-role"] || "").toLowerCase();
@@ -355,24 +355,16 @@ export const createMRM = (req, res) => {
       });
 
       // Notify Team Head & Internal Auditor
-      notificationsData.unshift({
-        id: Date.now(),
+      await persistNotification({
         title: "MRM Approval Request",
         text: `${plannerName} requested your approval for "${newMRM.title}" (${newMRM.scheduledDate || newMRM.targetMonth}).`,
-        time: "Just now",
-        targetRole: "Head",
-        read: false,
-        createdAt: new Date().toISOString()
+        targetRole: "Head"
       });
 
-      notificationsData.unshift({
-        id: Date.now() + 1,
+      await persistNotification({
         title: "MRM Internal Audit Approval Request",
         text: `${plannerName} requested your audit review and approval for "${newMRM.title}".`,
-        time: "Just now",
-        targetRole: "auditor",
-        read: false,
-        createdAt: new Date().toISOString()
+        targetRole: "auditor"
       });
     }
 
@@ -455,25 +447,17 @@ export const requestApproval = async (req, res) => {
     });
 
     // Notify Team Head
-    notificationsData.unshift({
-      id: Date.now(),
+    await persistNotification({
       title: "MRM Approval Request",
       text: `${sender} requested Team Head approval for "${mrm.title}".`,
-      time: "Just now",
-      targetRole: "Head",
-      read: false,
-      createdAt: new Date().toISOString()
+      targetRole: "Head"
     });
 
     // Notify Internal Auditor
-    notificationsData.unshift({
-      id: Date.now() + 1,
+    await persistNotification({
       title: "MRM Internal Audit Approval Request",
       text: `${sender} requested Internal Auditor compliance signoff for "${mrm.title}".`,
-      time: "Just now",
-      targetRole: "auditor",
-      read: false,
-      createdAt: new Date().toISOString()
+      targetRole: "auditor"
     });
 
     activitiesData.unshift({
@@ -579,14 +563,10 @@ export const approveMRM = async (req, res) => {
       mrm.stage = 3;
 
       // Notify QMS Coordinator
-      notificationsData.unshift({
-        id: Date.now(),
+      await persistNotification({
         title: "MRM Meeting Approved by Team Head!",
         text: `"${mrm.title}" was approved by Team Head ${mrm.approvals?.teamHead?.approverName || "Trust Head"}. You can now share the meeting notification via email to all Course Coordinators, Team Head, and Internal Auditors.`,
-        time: "Just now",
-        targetRole: "qm",
-        read: false,
-        createdAt: new Date().toISOString()
+        targetRole: "qm"
       });
 
       activitiesData.unshift({
@@ -613,7 +593,7 @@ export const approveMRM = async (req, res) => {
 };
 
 // POST /api/mrm/:id/request-changes - Team Head or Auditor requests changes
-export const requestChangesMRM = (req, res) => {
+export const requestChangesMRM = async (req, res) => {
   try {
     const mrm = mrmData.find((m) => m.id === req.params.id);
     if (!mrm) {
@@ -662,14 +642,10 @@ export const requestChangesMRM = (req, res) => {
       details: correctionComments.trim()
     });
 
-    notificationsData.unshift({
-      id: Date.now(),
+    await persistNotification({
       title: "MRM Plan Corrections Requested",
       text: `${reviewerName} (${reviewerRole}) requested changes on "${mrm.title}": ${correctionComments.trim()}`,
-      time: "Just now",
-      targetRole: "qm",
-      read: false,
-      createdAt: new Date().toISOString()
+      targetRole: "qm"
     });
 
     notifyMRMChange("CHANGES_REQUESTED", mrm);
@@ -684,7 +660,7 @@ export const requestChangesMRM = (req, res) => {
 };
 
 // POST /api/mrm/:id/reject - Rejection
-export const rejectMRM = (req, res) => {
+export const rejectMRM = async (req, res) => {
   try {
     const mrm = mrmData.find((m) => m.id === req.params.id);
     if (!mrm) {
@@ -713,14 +689,10 @@ export const rejectMRM = (req, res) => {
       details: `Rejection reason: ${mandatoryReason.trim()}`
     });
 
-    notificationsData.unshift({
-      id: Date.now(),
+    await persistNotification({
       title: "MRM Plan Rejected",
       text: `${reviewerRole} rejected "${mrm.title}". Reason: ${mandatoryReason.trim()}`,
-      time: "Just now",
-      targetRole: "qm",
-      read: false,
-      createdAt: new Date().toISOString()
+      targetRole: "qm"
     });
 
     notifyMRMChange("REJECTED", mrm);
@@ -857,25 +829,17 @@ export const shareMeetingEmail = async (req, res) => {
     });
 
     // Notify all Course Coordinators
-    notificationsData.unshift({
-      id: Date.now(),
+    await persistNotification({
       title: "MRM Meeting Notification Received via Email",
       text: `Official invite sent for "${mrm.title}" on ${mrm.scheduledDate || "TBA"} at ${mrm.scheduledTime || "10:30 AM"}. Check your email inbox.`,
-      time: "Just now",
-      targetRole: "owner",
-      read: false,
-      createdAt: new Date().toISOString()
+      targetRole: "owner"
     });
 
     // Notify Trust Head & Auditor
-    notificationsData.unshift({
-      id: Date.now() + 1,
+    await persistNotification({
       title: "MRM Notification Email Dispatched",
       text: `Meeting notification email dispatched to all Course Coordinators, Trust Head, and Internal Auditor.`,
-      time: "Just now",
-      targetRole: "all",
-      read: false,
-      createdAt: new Date().toISOString()
+      targetRole: "all"
     });
 
     activitiesData.unshift({
@@ -980,14 +944,10 @@ export const uploadMoMFile = async (req, res) => {
     });
 
     // Broadcast notification to EVERYONE
-    notificationsData.unshift({
-      id: Date.now(),
+    await persistNotification({
       title: "New MoM Document Published",
       text: `${uploaderName} uploaded the official Minutes of Meeting file for "${mrm.title}". It is now open for everyone to view and download.`,
-      time: "Just now",
-      targetRole: "all",
-      read: false,
-      createdAt: new Date().toISOString()
+      targetRole: "all"
     });
 
     activitiesData.unshift({

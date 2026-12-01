@@ -98,7 +98,7 @@ export const saveItem = async (collectionName, item, MongooseModel = null) => {
     try {
       const query = item.id ? { id: item.id } : item._id ? { _id: item._id } : null;
       if (query) {
-        await MongooseModel.findOneAndUpdate(query, item, { upsert: true, new: true });
+        await MongooseModel.findOneAndUpdate(query, item, { upsert: true, returnDocument: "after" });
       } else {
         await MongooseModel.create(item);
       }
