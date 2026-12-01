@@ -4,6 +4,7 @@ import { useApp } from "../context/AppContext";
 import PageIntro from "../components/common/PageIntro";
 import TaskTable from "../components/tables/TaskTable";
 import TaskModal from "../components/tasks/TaskModal";
+import { formatTaskTitle } from "../utils/formatters";
 
 export default function Tasks() {
   const { tasks, currentUser, addTask } = useApp();
@@ -14,7 +15,9 @@ export default function Tasks() {
   const items = (tasks || []).filter((task) => {
     const matchesStatus = statusFilter === "All" || task.status === statusFilter;
     const q = query.toLowerCase();
+    const displayTitle = formatTaskTitle(task.title || task.name);
     const matchesQuery =
+      displayTitle.toLowerCase().includes(q) ||
       task.title?.toLowerCase().includes(q) ||
       task.id?.toLowerCase().includes(q) ||
       task.process?.toLowerCase().includes(q) ||

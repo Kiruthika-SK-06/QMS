@@ -1979,7 +1979,8 @@ td small {
   border: 1px solid var(--navy-border);
 }
 
-.status-scheduled {
+.status-scheduled,
+.status-nc-closed {
   color: var(--navy);
   background: #e6f1f8;
   border: 1px solid #bdd6e8;

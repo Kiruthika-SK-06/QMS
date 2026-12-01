@@ -3,6 +3,7 @@ import { Plus, Save } from "lucide-react";
 import Modal from "./Modal";
 import { useApp } from "../../context/AppContext";
 import CustomSelect from "../common/CustomSelect";
+import { formatTaskTitle } from "../../utils/formatters";
 
 export default function TaskModal({ task, onClose, onSave }) {
   const { documents, employees, processes } = useApp();
@@ -24,7 +25,7 @@ export default function TaskModal({ task, onClose, onSave }) {
   const update = (key, value) => setForm((current) => ({ ...current, [key]: value }));
 
   return (
-    <Modal title={task ? `Edit Task: ${task.title}` : "Assign task"} onClose={onClose}>
+    <Modal title={task ? `Edit Task: ${formatTaskTitle(task.title || task.name)}` : "Assign task"} onClose={onClose}>
       <div className="form-grid">
         <label>
           Task title

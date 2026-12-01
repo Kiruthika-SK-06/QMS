@@ -16,7 +16,6 @@ import {
   Send,
   Download,
   Calendar,
-  MapPin,
   Check,
   Users,
   Mail,
@@ -195,7 +194,6 @@ export default function ManagementReviewMeeting() {
     targetMonth: "November 2026",
     scheduledDate: "",
     scheduledTime: "10:30 AM",
-    venue: "Main Boardroom / Webex Video Conference (Room 402)",
     department: "Academic Quality & Compliance",
     process: "All Processes (Comprehensive Academic Quality Review)",
     requestApprovalImmediately: true,
@@ -267,7 +265,6 @@ export default function ManagementReviewMeeting() {
       targetMonth: "November 2026",
       scheduledDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
       scheduledTime: "10:30 AM",
-      venue: "Main Boardroom / Webex Video Conference (Room 402)",
       department: "Academic Quality & Compliance",
       process: "All Processes (Comprehensive Academic Quality Review)",
       requestApprovalImmediately: true,
@@ -466,7 +463,6 @@ MINUTES OF MANAGEMENT REVIEW MEETING (MoM)
 Meeting Title   : ${mrm.title}
 Meeting ID      : ${mrm.id}
 Date & Time     : ${mrm.scheduledDate || "N/A"} at ${mrm.scheduledTime || "10:30 AM"}
-Venue           : ${mrm.venue || "Main Boardroom"}
 Planned By      : ${mrm.plannedBy || "QMS Coordinator"}
 Approved By     : ${mrm.approvals?.teamHead?.approverName || "Trust Head"}
 MoM Uploaded By : ${mrm.momFile?.uploadedBy || "QMS Coordinator"}
@@ -538,7 +534,6 @@ Controlled Document - Published for all Course Staff and Auditors
       (mrm.title && mrm.title.toLowerCase().includes(q)) ||
       (mrm.id && mrm.id.toLowerCase().includes(q)) ||
       (mrm.targetMonth && mrm.targetMonth.toLowerCase().includes(q)) ||
-      (mrm.venue && mrm.venue.toLowerCase().includes(q)) ||
       (Array.isArray(mrm.agenda) && mrm.agenda.some((ag) => ag.toLowerCase().includes(q)));
 
     return matchesFilter && matchesQuery;
@@ -671,8 +666,8 @@ Controlled Document - Published for all Course Staff and Auditors
             onChange={(e) => setQuery(e.target.value)}
             placeholder={
               isCourseCoordinator
-                ? "Search scheduled meetings by title, ID, venue, or agenda..."
-                : "Search meetings by title, ID, target month, venue, or agenda..."
+                ? "Search scheduled meetings by title, ID, or agenda..."
+                : "Search meetings by title, ID, target month, or agenda..."
             }
           />
         </label>
@@ -845,12 +840,6 @@ Controlled Document - Published for all Course Staff and Auditors
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#334155" }}>
                     <Clock size={15} color="#2563eb" />
                     <span><strong>Time:</strong> {mrm.scheduledTime || "10:30 AM"}</span>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#334155" }}>
-                    <MapPin size={15} color="#2563eb" />
-                    <span style={{ textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap" }}>
-                      <strong>Venue:</strong> {mrm.venue || "Main Boardroom"}
-                    </span>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#334155" }}>
                     <UserCheck size={15} color="#2563eb" />
@@ -1137,7 +1126,7 @@ Controlled Document - Published for all Course Staff and Auditors
                 />
               </label>
 
-              <label>
+              <label style={{ gridColumn: "1 / -1" }}>
                 <span style={{ display: "block", marginBottom: "4px", fontWeight: "600", fontSize: "13px" }}>
                   Target Month / Period
                 </span>
@@ -1146,19 +1135,6 @@ Controlled Document - Published for all Course Staff and Auditors
                   placeholder="e.g. November 2026"
                   value={planForm.targetMonth}
                   onChange={(e) => setPlanForm({ ...planForm, targetMonth: e.target.value })}
-                  style={{ width: "100%", padding: "9px 12px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
-                />
-              </label>
-
-              <label>
-                <span style={{ display: "block", marginBottom: "4px", fontWeight: "600", fontSize: "13px" }}>
-                  Venue / Virtual Link
-                </span>
-                <input
-                  type="text"
-                  placeholder="e.g. Main Boardroom / Webex Video Conference"
-                  value={planForm.venue}
-                  onChange={(e) => setPlanForm({ ...planForm, venue: e.target.value })}
                   style={{ width: "100%", padding: "9px 12px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
                 />
               </label>
@@ -1272,7 +1248,6 @@ Controlled Document - Published for all Course Staff and Auditors
             <div style={{ padding: "12px 14px", background: "#f8fafc", borderRadius: "8px", border: "1px solid #e2e8f0", marginBottom: "16px", fontSize: "13px" }}>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
                 <div><strong>Scheduled Date:</strong> {selectedMRM.scheduledDate} at {selectedMRM.scheduledTime || "10:30 AM"}</div>
-                <div><strong>Venue:</strong> {selectedMRM.venue}</div>
                 <div><strong>Planner:</strong> {selectedMRM.plannedBy || "QMS Coordinator"}</div>
                 <div><strong>Target Period:</strong> {selectedMRM.targetMonth || "Q4"}</div>
               </div>
@@ -1413,7 +1388,6 @@ Controlled Document - Published for all Course Staff and Auditors
                 </p>
                 <ul style={{ paddingLeft: "20px", margin: "10px 0" }}>
                   <li><strong>Date & Time:</strong> {selectedMRM.scheduledDate} at {selectedMRM.scheduledTime || "10:30 AM"}</li>
-                  <li><strong>Venue:</strong> {selectedMRM.venue}</li>
                   <li><strong>Agenda Scope:</strong> {(selectedMRM.agenda || []).slice(0, 3).join(", ")}</li>
                 </ul>
                 <p style={{ marginBottom: 0, fontSize: "12px", color: "#64748b" }}>
@@ -1674,7 +1648,6 @@ Controlled Document - Published for all Course Staff and Auditors
               <div><strong>Meeting ID:</strong> {selectedMRM.id}</div>
               <div><strong>Scheduled Date:</strong> {selectedMRM.scheduledDate} at {selectedMRM.scheduledTime || "10:30 AM"}</div>
               <div><strong>Target Period:</strong> {selectedMRM.targetMonth}</div>
-              <div><strong>Venue:</strong> {selectedMRM.venue}</div>
               <div><strong>Planner:</strong> {selectedMRM.plannedBy}</div>
               {!isCourseCoordinator && (
                 <div><strong>Team Head Approver:</strong> {selectedMRM.approvals?.teamHead?.approverName || "Pending"}</div>

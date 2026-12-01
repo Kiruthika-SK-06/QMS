@@ -14,6 +14,7 @@ import PageIntro from "../common/PageIntro";
 import SectionHeader from "../common/SectionHeader";
 import StatusBadge from "../common/StatusBadge";
 import StatCard from "../common/StatCard";
+import { formatTaskTitle, formatExternalAuditStatus } from "../../utils/formatters";
 
 export default function ProcessOwnerDashboard() {
   const navigate = useNavigate();
@@ -111,14 +112,22 @@ export default function ProcessOwnerDashboard() {
                 </tr>
               </thead>
               <tbody>
-                {tasks.slice(0, 4).map((t) => (
-                  <tr key={t.id}>
-                    <td><strong>{t.title}</strong></td>
-                    <td>{t.process}</td>
-                    <td>{t.assignedTo}</td>
-                    <td><StatusBadge status={t.status} /></td>
+                {tasks.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} style={{ textAlign: "center", color: "#64748b", padding: "20px" }}>
+                      No assigned tasks found.
+                    </td>
                   </tr>
-                ))}
+                ) : (
+                  tasks.slice(0, 4).map((t) => (
+                    <tr key={t.id}>
+                      <td><strong>{formatTaskTitle(t.title || t.name)}</strong></td>
+                      <td>{t.process}</td>
+                      <td>{t.assignedTo || t.employee}</td>
+                      <td><StatusBadge status={t.status} /></td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -164,26 +173,70 @@ export default function ProcessOwnerDashboard() {
             action={<NavLink className="text-link" to="/external-audit">View Surveillance →</NavLink>}
           />
           <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-            {externalAuditList.slice(0, 2).map((ea) => (
-              <div
-                key={ea.id}
-                style={{
-                  padding: "12px 14px",
-                  borderRadius: "8px",
-                  background: "#f0fdf4",
-                  border: "1px solid #bbf7d0",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center"
-                }}
-              >
-                <div>
-                  <strong style={{ display: "block", fontSize: "13px", color: "#166534" }}>{ea.title}</strong>
-                  <span style={{ fontSize: "11px", color: "#15803d" }}>Agency: {ea.certifyingAgency} · Audit Date: {ea.auditDate}</span>
-                </div>
-                <StatusBadge status={ea.status || "Completed"} />
+            {externalAuditList.length === 0 ? (
+              <div style={{ padding: "20px", textAlign: "center", color: "#64748b", fontSize: "13px" }}>
+                No external certification records available.
               </div>
-            ))}
+            ) : (
+              externalAuditList.slice(0, 2).map((ea) => {
+                const agency = ea.externalAgency || ea.certifyingAgency || ea.leadAuditor?.agency;
+                const auditDate = ea.scheduledDate || ea.auditDate;
+                const metaParts = [
+                  agency ? `Agency: ${agency}` : null,
+                  auditDate ? `Date: ${auditDate}` : null
+                ].filter(Boolean);
+                const cleanStatus = formatExternalAuditStatus(ea);
+
+                return (
+                  <div
+                    key={ea.id}
+                    style={{
+                      padding: "12px 14px",
+                      borderRadius: "8px",
+                      background: "#f0fdf4",
+                      border: "1px solid #bbf7d0",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "12px"
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <strong
+                        style={{
+                          display: "block",
+                          fontSize: "13px",
+                          color: "#166534",
+                          lineHeight: "1.35",
+                          overflowWrap: "anywhere"
+                        }}
+                      >
+                        {ea.title || ea.name || "External Quality Audit"}
+                      </strong>
+                      {metaParts.length > 0 && (
+                        <span
+                          style={{
+                            display: "block",
+                            marginTop: "3px",
+                            fontSize: "11.5px",
+                            color: "#15803d",
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis"
+                          }}
+                          title={metaParts.join(" · ")}
+                        >
+                          {metaParts.join(" · ")}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ flexShrink: 0 }}>
+                      <StatusBadge status={cleanStatus} />
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
         </section>
 

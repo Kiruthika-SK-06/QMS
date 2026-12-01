@@ -5,6 +5,7 @@ import Modal from "../tasks/Modal";
 import TaskModal from "../tasks/TaskModal";
 import Detail from "../common/Detail";
 import { useApp } from "../../context/AppContext";
+import { formatTaskTitle } from "../../utils/formatters";
 
 export default function TaskTable({ items = [] }) {
   const { updateTaskStatus, updateTask, deleteTask, currentUser } = useApp();
@@ -27,7 +28,7 @@ export default function TaskTable({ items = [] }) {
 
   const handleDeleteTask = async () => {
     if (!selectedTask) return;
-    if (window.confirm(`Are you sure you want to delete task "${selectedTask.title}"?`)) {
+    if (window.confirm(`Are you sure you want to delete task "${formatTaskTitle(selectedTask.title || selectedTask.name)}"?`)) {
       setUpdating(true);
       try {
         await deleteTask(selectedTask.id);
@@ -63,10 +64,12 @@ export default function TaskTable({ items = [] }) {
             </tr>
           </thead>
           <tbody>
-            {items.map((task) => (
+            {items.map((task) => {
+              const displayTitle = formatTaskTitle(task.title || task.name);
+              return (
               <tr key={task.id}>
                 <td>
-                  <strong>{task.title}</strong>
+                  <strong>{displayTitle}</strong>
                   <small>{task.id}</small>
                 </td>
                 <td>{task.process}</td>
@@ -97,7 +100,7 @@ export default function TaskTable({ items = [] }) {
                         <button
                           className="row-action"
                           onClick={async () => {
-                            if (window.confirm(`Are you sure you want to delete task "${task.title}"?`)) {
+                            if (window.confirm(`Are you sure you want to delete task "${displayTitle}"?`)) {
                               await deleteTask(task.id);
                             }
                           }}
@@ -111,7 +114,8 @@ export default function TaskTable({ items = [] }) {
                   </div>
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -119,7 +123,7 @@ export default function TaskTable({ items = [] }) {
       {selectedTask && (
         <Modal title={`Task: ${selectedTask.id}`} onClose={() => setSelectedTask(null)}>
           <div className="review-summary">
-            <Detail label="Title" value={selectedTask.title} />
+            <Detail label="Title" value={formatTaskTitle(selectedTask.title || selectedTask.name)} />
             <Detail label="Process" value={selectedTask.process} />
             <Detail label="Assigned to" value={selectedTask.employee} />
             <Detail label="Assigned date" value={selectedTask.assigned} />

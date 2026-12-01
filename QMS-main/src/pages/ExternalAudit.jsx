@@ -30,7 +30,6 @@ import {
   Info,
   Shield,
   Briefcase,
-  Building2,
   FileSignature
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
@@ -166,7 +165,6 @@ export default function ExternalAudit() {
     targetPeriod: "December 2026",
     scheduledDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
     scheduledTime: "09:30 AM",
-    venue: "Main Boardroom & In-Person Campus Audit",
     emailSubject: "Official Notice: ISO 9001:2015 External Audit Schedule - Centre for Development of Advanced Computing Academic Quality",
     emailBody: "Dear QMS Coordinator,\n\nThis email confirms that the ISO 9001:2015 External Surveillance Audit is scheduled for execution as indicated. I will visit your campus in person to audit the system. Please find attached the formal audit timetable and notify your academic course coordinators, Trust Head, and internal audit cell.\n\nRegards,\nLead External Auditor\nLead Auditor, TÜV SÜD South Asia",
     planFileName: "TUV_ISO9001_External_Audit_Plan_2026.pdf"
@@ -230,7 +228,6 @@ export default function ExternalAudit() {
       targetPeriod: "December 2026",
       scheduledDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
       scheduledTime: "09:30 AM",
-      venue: "Main Boardroom & In-Person Campus Audit",
       emailSubject: "Official Notice: ISO 9001:2015 External Audit Schedule - Centre for Development of Advanced Computing Academic Quality",
       emailBody: "Dear QMS Coordinator,\n\nThis email confirms that the ISO 9001:2015 External Surveillance Audit is scheduled for execution as indicated. I will visit your campus in person to audit the system. Please find attached the formal audit timetable and notify your academic course coordinators, Trust Head, and internal audit cell.\n\nRegards,\nLead External Auditor\nLead Auditor, TÜV SÜD South Asia",
       planFileName: "TUV_ISO9001_External_Audit_Plan_2026.pdf"
@@ -424,7 +421,6 @@ Audit ID            : ${audit.id}
 Audit Title         : ${audit.title}
 External Agency     : ${audit.externalAgency}
 Lead External Auditor: ${audit.leadAuditor?.name} (${audit.leadAuditor?.agency})
-Campus Audit Venue  : ${audit.venue}
 Date of Office Audit: ${audit.scheduledDate}
 Paper NC Received   : In-Person Physical Handover at Campus Office
 Scanned & Uploaded  : ${nc.uploadedBy || "QMS Coordinator"} on ${nc.uploadedAt || "N/A"}
@@ -549,8 +545,7 @@ Certified Compliant with International Standards - Centre for Development of Adv
       (audit.title && audit.title.toLowerCase().includes(q)) ||
       (audit.id && audit.id.toLowerCase().includes(q)) ||
       (audit.externalAgency && audit.externalAgency.toLowerCase().includes(q)) ||
-      (audit.leadAuditor?.name && audit.leadAuditor.name.toLowerCase().includes(q)) ||
-      (audit.venue && audit.venue.toLowerCase().includes(q));
+      (audit.leadAuditor?.name && audit.leadAuditor.name.toLowerCase().includes(q));
 
     return matchesFilter && matchesQuery;
   });
@@ -772,7 +767,7 @@ Certified Compliant with International Standards - Centre for Development of Adv
                   {audit.title}
                 </h3>
 
-                {/* Audit Details: Audit Date, Time, External Auditor, and Venue */}
+                {/* Audit Details: Audit Date, Time, and External Auditor */}
                 <div
                   style={{
                     display: "grid",
@@ -797,12 +792,6 @@ Certified Compliant with International Standards - Centre for Development of Adv
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#334155" }}>
                     <UserCheck size={15} color="#2563eb" />
                     <span><strong>External Auditor:</strong> {audit.leadAuditor?.name || "Lead Auditor"}</span>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#334155" }}>
-                    <Building2 size={15} color="#2563eb" />
-                    <span style={{ textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap" }}>
-                      <strong>Venue:</strong> {audit.venue || "Main Boardroom"}
-                    </span>
                   </div>
                 </div>
 
@@ -1131,20 +1120,6 @@ Certified Compliant with International Standards - Centre for Development of Adv
                   value={logForm.scheduledTime}
                   onChange={(e) => setLogForm({ ...logForm, scheduledTime: e.target.value })}
                   placeholder="e.g. 09:30 AM"
-                  style={{ width: "100%", padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
-                />
-              </label>
-
-              <label style={{ gridColumn: "span 2" }}>
-                <span style={{ display: "block", marginBottom: "4px", fontWeight: "600", fontSize: "13px" }}>
-                  Venue <span style={{ color: "#ef4444" }}>*</span>
-                </span>
-                <input
-                  type="text"
-                  required
-                  value={logForm.venue}
-                  onChange={(e) => setLogForm({ ...logForm, venue: e.target.value })}
-                  placeholder="e.g. Main Boardroom & Campus In-Person Audit"
                   style={{ width: "100%", padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
                 />
               </label>
