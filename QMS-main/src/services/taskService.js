@@ -1,4 +1,6 @@
 // Task service for QMS Backend API
+import { parseErrorResponse } from "../utils/apiError";
+
 const API_BASE = "/api/tasks";
 
 const getAuthHeaders = (token, extra = {}) => {
@@ -19,8 +21,8 @@ export const taskService = {
     const res = await fetch(url, {
       headers: getAuthHeaders(token)
     });
-    if (!res.ok) throw new Error("Failed to load tasks");
-    const data = await res.json();
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to load tasks");
+    const data = await res.json().catch(() => ({}));
     return data.tasks || [];
   },
 
@@ -30,14 +32,11 @@ export const taskService = {
   async createTask(taskData, token) {
     const res = await fetch(API_BASE, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
+      headers: getAuthHeaders(token, { "Content-Type": "application/json" }),
       body: JSON.stringify(taskData)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to create task");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to create task");
+    const data = await res.json().catch(() => ({}));
     return data.task;
   },
 
@@ -47,14 +46,11 @@ export const taskService = {
   async updateTaskStatus(id, status, token) {
     const res = await fetch(`${API_BASE}/${id}/status`, {
       method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
+      headers: getAuthHeaders(token, { "Content-Type": "application/json" }),
       body: JSON.stringify({ status })
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to update task status");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to update task status");
+    const data = await res.json().catch(() => ({}));
     return data.task;
   },
 
@@ -64,14 +60,11 @@ export const taskService = {
   async updateTask(id, taskData, token) {
     const res = await fetch(`${API_BASE}/${id}`, {
       method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
+      headers: getAuthHeaders(token, { "Content-Type": "application/json" }),
       body: JSON.stringify(taskData)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to update task");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to update task");
+    const data = await res.json().catch(() => ({}));
     return data.task;
   },
 
@@ -81,12 +74,9 @@ export const taskService = {
   async deleteTask(id, token) {
     const res = await fetch(`${API_BASE}/${id}`, {
       method: "DELETE",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      }
+      headers: getAuthHeaders(token)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to delete task");
-    return data.task;
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to delete task");
+    return true;
   }
 };

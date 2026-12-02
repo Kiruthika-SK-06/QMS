@@ -34,10 +34,17 @@ const userSchema = new mongoose.Schema(
     lockUntil: { type: Date, default: null },
     joinDate: { type: String },
     aliases: [{ type: String }],
-    privileges: [{ type: String }]
+    privileges: [{ type: String }],
+    updatedBy: { type: String, default: "" },
+    isArchived: { type: Boolean, default: false },
+    archivedAt: { type: Date, default: null },
+    archivedBy: { type: String, default: "" }
   },
   { timestamps: true }
 );
+
+userSchema.index({ role: 1, status: 1 });
+userSchema.index({ createdAt: -1 });
 
 // Helpful virtual for checking if account is currently locked
 userSchema.virtual("isLocked").get(function () {

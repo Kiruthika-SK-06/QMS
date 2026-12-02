@@ -8,6 +8,12 @@ import { Activity } from "../models/Activity.js";
 import { sendInvitationOtpEmail } from "../utils/emailService.js";
 import { normalizeRole } from "../middleware/authMiddleware.js";
 import { connectDB } from "../config/db.js";
+import {
+  generateUserId,
+  generateEventId,
+  advanceCounterAboveExplicitId,
+  isDuplicateKeyError
+} from "../utils/idGenerator.js";
 
 const ROLE_METADATA = {
   owner: {
@@ -161,7 +167,7 @@ export const createUser = async (req, res) => {
   try {
     if (!(await ensureDB(res))) return;
 
-    const { name, email, employeeId, role, department, designation } = req.body;
+    const { id: requestedId, name, email, employeeId, role, department, designation } = req.body;
 
     if (!name || !email || !employeeId || !role) {
       return res.status(400).json({
@@ -170,6 +176,7 @@ export const createUser = async (req, res) => {
       });
     }
 
+    const explicitId = typeof requestedId === "string" ? requestedId.trim() : "";
     const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
     const cleanEmpId = employeeId.trim().toUpperCase();
@@ -179,6 +186,7 @@ export const createUser = async (req, res) => {
     // Check for duplicate account in MongoDB
     const duplicate = await User.findOne({
       $or: [
+        ...(explicitId ? [{ id: explicitId }] : []),
         { email: cleanEmail },
         { employeeId: cleanEmpId },
         { username: cleanUsername }
@@ -186,11 +194,14 @@ export const createUser = async (req, res) => {
     });
 
     if (duplicate) {
-      const field = duplicate.email === cleanEmail
-        ? "email address"
-        : duplicate.employeeId === cleanEmpId
-          ? "employee ID"
-          : "username";
+      const field =
+        explicitId && duplicate.id === explicitId
+          ? "user ID"
+          : duplicate.email === cleanEmail
+            ? "email address"
+            : duplicate.employeeId === cleanEmpId
+              ? "employee ID"
+              : "username";
       return res.status(409).json({
         success: false,
         message: `An account with this ${field} already exists in MongoDB.`
@@ -198,7 +209,7 @@ export const createUser = async (req, res) => {
     }
 
     const meta = ROLE_METADATA[cleanRole] || ROLE_METADATA.owner;
-    const userId = `USR-${Date.now().toString().slice(-6)}`;
+    const userId = explicitId || (await generateUserId());
 
     const initials = cleanName
       .split(" ")
@@ -227,6 +238,10 @@ export const createUser = async (req, res) => {
       privileges: meta.privileges,
       joinDate: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })
     });
+
+    if (explicitId) {
+      await advanceCounterAboveExplicitId("USR", explicitId, User, { regex: /^USR-(\d+)$/ });
+    }
 
     // Invalidate any lingering activation OTPs for this email
     await Otp.deleteMany({ email: cleanEmail, purpose: "ACCOUNT_ACTIVATION" });
@@ -264,7 +279,7 @@ export const createUser = async (req, res) => {
 
     // Log to AuthAudit in MongoDB
     await AuthAudit.create({
-      id: `AUDIT-INVITE-${Date.now()}`,
+      id: generateEventId("AUDIT-INVITE"),
       action: "ACCOUNT_INVITED",
       actor: req.user?.name || "QMS Coordinator",
       targetEmail: cleanEmail,
@@ -274,7 +289,7 @@ export const createUser = async (req, res) => {
     });
 
     await Activity.create({
-      id: `ACT-${Date.now()}`,
+      id: generateEventId("ACT"),
       title: "User Management",
       text: `User '${cleanName}' invited as ${meta.roleTitle} (Status: Pending Verification)`,
       actor: req.user?.name || "QMS Coordinator",
@@ -298,7 +313,11 @@ export const createUser = async (req, res) => {
     });
   } catch (error) {
     console.error("createUser error:", error);
-    return res.status(500).json({ success: false, message: error.message });
+    if (isDuplicateKeyError(error)) {
+      return res.status(409).json({ success: false, message: "User ID or unique identifier already exists." });
+    }
+    const code = error.statusCode || (error.name === "ValidationError" ? 400 : 500);
+    return res.status(code).json({ success: false, message: error.message });
   }
 };
 
@@ -335,7 +354,7 @@ export const updateUser = async (req, res) => {
     await user.save();
 
     await AuthAudit.create({
-      id: `AUDIT-UPDATE-${Date.now()}`,
+      id: generateEventId("AUDIT-UPDATE"),
       action: "STATUS_TOGGLED",
       actor: req.user?.name || "QMS Coordinator",
       targetEmail: user.email,
@@ -383,7 +402,7 @@ export const toggleUserStatus = async (req, res) => {
     await user.save();
 
     await AuthAudit.create({
-      id: `AUDIT-STATUS-${Date.now()}`,
+      id: generateEventId("AUDIT-STATUS"),
       action: "STATUS_TOGGLED",
       actor: req.user?.name || "QMS Coordinator",
       targetEmail: user.email,
@@ -430,7 +449,7 @@ export const deleteUser = async (req, res) => {
     await Otp.deleteMany({ email: user.email });
 
     await AuthAudit.create({
-      id: `AUDIT-DELETE-${Date.now()}`,
+      id: generateEventId("AUDIT-DELETE"),
       action: "STATUS_TOGGLED",
       actor: req.user?.name || "QMS Coordinator",
       targetEmail: user.email,

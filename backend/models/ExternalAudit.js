@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { applyUserCreatedFlagCompat } from "../utils/schemaHelpers.js";
 
 const externalAuditSchema = new mongoose.Schema(
   {
@@ -16,8 +17,10 @@ const externalAuditSchema = new mongoose.Schema(
     venue: { type: String },
     department: { type: String },
     process: { type: String },
+    isUserCreated: { type: Boolean, default: false },
     createdAt: { type: mongoose.Schema.Types.Mixed },
     incomingScheduleEmail: { type: mongoose.Schema.Types.Mixed, default: null },
+    shareWithStakeholders: { type: mongoose.Schema.Types.Mixed, default: null },
     scheduleShared: { type: mongoose.Schema.Types.Mixed, default: null },
     ncPackage: { type: mongoose.Schema.Types.Mixed, default: null },
     ncDocument: { type: mongoose.Schema.Types.Mixed, default: null },
@@ -30,10 +33,20 @@ const externalAuditSchema = new mongoose.Schema(
     auditorDecision: { type: mongoose.Schema.Types.Mixed, default: null },
     qmsClosure: { type: mongoose.Schema.Types.Mixed, default: null },
     isoCertificate: { type: mongoose.Schema.Types.Mixed, default: null },
-    timeline: [{ type: mongoose.Schema.Types.Mixed }]
+    timeline: [{ type: mongoose.Schema.Types.Mixed }],
+    createdBy: { type: String, default: "" },
+    updatedBy: { type: String, default: "" },
+    isArchived: { type: Boolean, default: false },
+    archivedAt: { type: Date, default: null },
+    archivedBy: { type: String, default: "" }
   },
   { timestamps: true }
 );
+
+applyUserCreatedFlagCompat(externalAuditSchema);
+
+externalAuditSchema.index({ stage: 1, status: 1 });
+externalAuditSchema.index({ isArchived: 1, createdAt: -1 });
 
 export const ExternalAudit = mongoose.models.ExternalAudit || mongoose.model("ExternalAudit", externalAuditSchema);
 export default ExternalAudit;

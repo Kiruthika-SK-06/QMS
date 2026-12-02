@@ -19,11 +19,24 @@ export default function DocumentDetails() {
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [creatingVersion, setCreatingVersion] = useState(false);
   const document = documents.find((item) => item.id === id);
 
   if (!document) return <EmptyState title="Document not found" />;
 
   const relatedTasks = tasks.filter((task) => task.document === document.name);
+
+  const handleCreateVersion = async () => {
+    if (creatingVersion) return;
+    setCreatingVersion(true);
+    try {
+      await addVersion(document.id);
+    } catch (err) {
+      alert(err.message || "Failed to create new document version");
+    } finally {
+      setCreatingVersion(false);
+    }
+  };
 
   const handleDelete = async () => {
     setDeleting(true);
@@ -56,9 +69,13 @@ export default function DocumentDetails() {
                 >
                   <Edit size={16} /> Edit {document.type === "Templates" ? "template" : "document"}
                 </button>
-                <button className="primary-button btn-blue" onClick={() => addVersion(document.id)}>
+                <button
+                  className="primary-button btn-blue"
+                  disabled={creatingVersion}
+                  onClick={handleCreateVersion}
+                >
                   <Plus size={16} />
-                  <span>Create new version</span>
+                  <span>{creatingVersion ? "Creating version..." : "Create new version"}</span>
                 </button>
                 {currentUser?.role === "qm" && (
                   <button

@@ -15,6 +15,7 @@ import {
 import { normalizeRole } from "../middleware/authMiddleware.js";
 import { connectDB } from "../config/db.js";
 import { getJwtSecret, JWT_EXPIRES_IN } from "../config/jwt.js";
+import { generateBootstrapUserId, generateEventId } from "../utils/idGenerator.js";
 
 // Helper: Ensure MongoDB connection is ready; waits for connection if in progress
 const ensureDB = async (res) => {
@@ -49,7 +50,7 @@ const logAuthAudit = async ({ action, actor, targetEmail, targetRole, req, detai
       const userAgent = req?.headers?.["user-agent"] || "Unknown";
 
       await AuthAudit.create({
-        id: `AUDIT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        id: generateEventId("AUDIT"),
         action,
         actor: actor || targetEmail || "System",
         targetEmail,
@@ -63,7 +64,7 @@ const logAuthAudit = async ({ action, actor, targetEmail, targetRole, req, detai
 
       // Also create an Activity entry for high-level audit trail visibility
       await Activity.create({
-        id: `ACT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        id: generateEventId("ACT"),
         title: "Authentication & Security",
         text: details || action,
         actor: actor || targetEmail || "System",
@@ -1002,7 +1003,7 @@ export const bootstrapFirstAdmin = async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(password.trim(), 10);
     const username = email.trim().split("@")[0].toLowerCase();
-    const userId = `USR-BOOTSTRAP-${Date.now().toString().slice(-4)}`;
+    const userId = await generateBootstrapUserId();
 
     const initials = name
       .trim()

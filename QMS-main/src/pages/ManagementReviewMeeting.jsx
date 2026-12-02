@@ -43,7 +43,23 @@ import CustomSelect from "../components/common/CustomSelect";
 // Step 3: Share Notification via Email (QMS Coordinator -> Course Coordinators, Team Head & Auditors)
 // Step 4: MoM File Publication (QMS Coordinator uploads, Everyone accesses)
 const getWorkflowDetails = (mrm) => {
-  if (mrm.momFile || mrm.status === "MoM Uploaded" || mrm.status === "Completed" || (mrm.stage && mrm.stage >= 4)) {
+  const isMoMPublished = Boolean(
+    mrm.momFile ||
+    mrm.mom ||
+    mrm.status === "MoM Uploaded" ||
+    mrm.status === "Completed" ||
+    (mrm.stage && mrm.stage >= 5) ||
+    (mrm.stage &&
+      mrm.stage >= 4 &&
+      mrm.status !== "Notification Sent" &&
+      mrm.status !== "Shared" &&
+      mrm.status !== "Approved" &&
+      mrm.status !== "Approved by Trust Head" &&
+      mrm.status !== "Pending Approval" &&
+      mrm.status !== "Changes Requested")
+  );
+
+  if (isMoMPublished) {
     return {
       step: 4,
       statusLabel: "Completed (MoM Published)",
@@ -54,13 +70,21 @@ const getWorkflowDetails = (mrm) => {
     };
   }
 
-  if (
+  const isNotificationSent = Boolean(
     mrm.emailNotification?.sent ||
+    mrm.sharedWithAll ||
     mrm.status === "Notification Sent" ||
     mrm.status === "Shared" ||
-    mrm.sharedWithAll ||
-    mrm.stage === 3
-  ) {
+    (mrm.stage === 3 &&
+      mrm.status !== "Approved" &&
+      mrm.status !== "Approved by Trust Head" &&
+      mrm.status !== "Pending Approval" &&
+      mrm.status !== "Changes Requested" &&
+      mrm.approvals?.teamHead?.status !== "Approved" &&
+      !mrm.trustHeadApproval?.approved)
+  );
+
+  if (isNotificationSent) {
     return {
       step: 3,
       statusLabel: "Notification Sent",
@@ -71,12 +95,41 @@ const getWorkflowDetails = (mrm) => {
     };
   }
 
-  const isApproved =
+  if (mrm.status === "Changes Requested" || mrm.stage === 1.5) {
+    return {
+      step: 1.5,
+      statusLabel: "Revisions Requested",
+      badgeText: "Revisions Requested",
+      color: "#dc2626",
+      bg: "#fee2e2",
+      border: "#fca5a5"
+    };
+  }
+
+  const isPendingApproval = Boolean(
+    mrm.status === "Pending Approval" ||
+    mrm.status === "Submitted for Approval" ||
+    mrm.status === "Pending Trust Head Approval"
+  );
+
+  if (isPendingApproval) {
+    return {
+      step: 2,
+      statusLabel: "Pending Approval",
+      badgeText: "Pending Trust Head Approval",
+      color: "#b45309",
+      bg: "#fffbeb",
+      border: "#fde68a"
+    };
+  }
+
+  const isApproved = Boolean(
     mrm.approvals?.teamHead?.status === "Approved" ||
     mrm.status === "Approved" ||
     mrm.status === "Approved by Trust Head" ||
     mrm.trustHeadApproval?.approved ||
-    mrm.stage === 2.5;
+    mrm.stage === 2.5
+  );
 
   if (isApproved) {
     return {
@@ -89,12 +142,7 @@ const getWorkflowDetails = (mrm) => {
     };
   }
 
-  if (
-    mrm.status === "Pending Approval" ||
-    mrm.status === "Submitted for Approval" ||
-    mrm.status === "Pending Trust Head Approval" ||
-    mrm.stage === 2
-  ) {
+  if (mrm.stage === 2) {
     return {
       step: 2,
       statusLabel: "Pending Approval",
@@ -102,17 +150,6 @@ const getWorkflowDetails = (mrm) => {
       color: "#b45309",
       bg: "#fffbeb",
       border: "#fde68a"
-    };
-  }
-
-  if (mrm.status === "Changes Requested" || mrm.stage === 1.5) {
-    return {
-      step: 1.5,
-      statusLabel: "Revisions Requested",
-      badgeText: "Revisions Requested",
-      color: "#dc2626",
-      bg: "#fee2e2",
-      border: "#fca5a5"
     };
   }
 
@@ -351,11 +388,11 @@ export default function ManagementReviewMeeting() {
     }
 
     setSubmitting(true);
-    setShowPlanModal(false);
-    setFilterStep("All");
-    setSearchParams({});
     try {
       await addMRM(planForm);
+      setShowPlanModal(false);
+      setFilterStep("All");
+      setSearchParams({});
       showToast(
         planForm.requestApprovalImmediately
           ? "MRM planned and shared to Trust Head for approval!"
@@ -480,11 +517,11 @@ ${(mrm.momFile?.decisions || []).map((dec, i) => `[x] ${dec}`).join("\n")}
 
 ACTION ITEMS & ASSIGNMENTS:
 ${(mrm.momFile?.actionItems || [])
-  .map(
-    (act, i) =>
-      `Item #${i + 1}: ${act.task}\n   Assignee: ${act.assignee} | Deadline: ${act.deadline} | Status: ${act.status}`
-  )
-  .join("\n\n")}
+        .map(
+          (act, i) =>
+            `Item #${i + 1}: ${act.task}\n   Assignee: ${act.assignee} | Deadline: ${act.deadline} | Status: ${act.status}`
+        )
+        .join("\n\n")}
 
 ======================================================================
 Controlled Document - Published for all Course Staff and Auditors
@@ -604,15 +641,15 @@ Controlled Document - Published for all Course Staff and Auditors
           isCourseCoordinator
             ? "Scheduled Review Meetings (MRM)"
             : isInternalAuditor
-            ? "Management Review Meetings (MRM Oversight)"
-            : "Management Review Meeting (MRM)"
+              ? "Management Review Meetings (MRM Oversight)"
+              : "Management Review Meeting (MRM)"
         }
         description={
           isCourseCoordinator
             ? "View scheduled review meetings, official meeting agendas, and published Minutes of Meeting (MoM)."
             : isInternalAuditor
-            ? "Review approved Management Review Meetings, attendance records, ratified decisions, and official published MoMs."
-            : "Plan, approve, distribute, and record Management Review Meetings in compliance with ISO 9001:2015."
+              ? "Review approved Management Review Meetings, attendance records, ratified decisions, and official published MoMs."
+              : "Plan, approve, distribute, and record Management Review Meetings in compliance with ISO 9001:2015."
         }
         action={
           isQMSCoordinator && (
@@ -675,31 +712,31 @@ Controlled Document - Published for all Course Staff and Auditors
         <div className="tabs" style={{ overflowX: "auto" }}>
           {(isCourseCoordinator
             ? [
-                { id: "All", label: `All Meetings (${visibleMRMs.length})` },
-                { id: "Scheduled", label: `Scheduled (${scheduledCount})` },
-                { id: "MoM", label: `MoM Published (${momPublishedCount})` }
-              ]
+              { id: "All", label: `All Meetings (${visibleMRMs.length})` },
+              { id: "Scheduled", label: `Scheduled (${scheduledCount})` },
+              { id: "MoM", label: `MoM Published (${momPublishedCount})` }
+            ]
             : isInternalAuditor
-            ? [
+              ? [
                 { id: "All", label: `All Meetings (${visibleMRMs.length})` },
                 { id: "Scheduled", label: `Scheduled (${scheduledCount})` },
                 { id: "MoM", label: `MoM Published (${momPublishedCount})` }
               ]
-            : isTrustHead
-            ? [
-                { id: "All", label: `All Meetings (${visibleMRMs.length})` },
-                { id: "Step 2", label: `Pending My Approval (${pendingApprovalCount})` },
-                { id: "Step 3", label: `Approved Meetings (${headApprovedCount})` },
-                { id: "Step 4", label: `Completed / MoM (${momPublishedCount})` }
-              ]
-            : [
-                { id: "All", label: `All Meetings (${visibleMRMs.length})` },
-                { id: "Scheduled", label: `Scheduled (${scheduledCount})` },
-                { id: "Step 1", label: "1. Planned" },
-                { id: "Step 2", label: `2. Pending Approval (${pendingApprovalCount})` },
-                { id: "Step 3", label: `3. Notification Sent (${readyToEmailCount})` },
-                { id: "Step 4", label: `4. Completed / MoM (${momPublishedCount})` }
-              ]
+              : isTrustHead
+                ? [
+                  { id: "All", label: `All Meetings (${visibleMRMs.length})` },
+                  { id: "Step 2", label: `Pending My Approval (${pendingApprovalCount})` },
+                  { id: "Step 3", label: `Approved Meetings (${headApprovedCount})` },
+                  { id: "Step 4", label: `Completed / MoM (${momPublishedCount})` }
+                ]
+                : [
+                  { id: "All", label: `All Meetings (${visibleMRMs.length})` },
+                  { id: "Scheduled", label: `Scheduled (${scheduledCount})` },
+                  { id: "Step 1", label: "1. Planned" },
+                  { id: "Step 2", label: `2. Pending Approval (${pendingApprovalCount})` },
+                  { id: "Step 3", label: `3. Notification Sent (${readyToEmailCount})` },
+                  { id: "Step 4", label: `4. Completed / MoM (${momPublishedCount})` }
+                ]
           ).map((tab) => (
             <button
               key={tab.id}
@@ -814,8 +851,8 @@ Controlled Document - Published for all Course Staff and Auditors
                     {isCourseCoordinator
                       ? wf.step === 4 ? "MoM Published" : "Meeting Scheduled"
                       : isInternalAuditor
-                      ? wf.step === 4 ? "MoM Published" : wf.step === 3 ? "Notification Sent" : "Approved by Team Head"
-                      : wf.badgeText}
+                        ? wf.step === 4 ? "MoM Published" : wf.step === 3 ? "Notification Sent" : "Approved by Team Head"
+                        : wf.badgeText}
                   </span>
                 </div>
 

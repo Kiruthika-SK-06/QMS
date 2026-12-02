@@ -1,133 +1,56 @@
 import jwt from "jsonwebtoken";
-import fs from "fs";
-import path from "path";
-import os from "os";
-import mongoose from "mongoose";
 import { Audit } from "../models/Audit.js";
-import { Notification } from "../models/Notification.js";
 import { broadcastRealtimeEvent } from "../utils/realtime.js";
 import { persistNotification } from "../utils/persistNotification.js";
+import { normalizeUserCreatedRecord } from "../utils/schemaHelpers.js";
+import { requireDbConnection } from "../config/db.js";
+import { generateAuditId, advanceCounterAboveExplicitId, isDuplicateKeyError } from "../utils/idGenerator.js";
 import { getJwtSecret } from "../config/jwt.js";
-
-const auditData = [];
-
-const TMP_STORE_PATH = path.join(os.tmpdir(), "qms_audits_store.json");
-
-const loadAuditsFromDisk = async () => {
-  if (mongoose.connection.readyState === 1) {
-    try {
-      const dbAudits = await Audit.find({}).lean();
-      auditData.length = 0;
-      if (dbAudits && dbAudits.length > 0) {
-        auditData.push(...dbAudits);
-      }
-      return;
-    } catch (e) {
-      // Ignore Mongo read errors
-    }
-  }
-
-  try {
-    if (fs.existsSync(TMP_STORE_PATH)) {
-      const content = fs.readFileSync(TMP_STORE_PATH, "utf-8");
-      const parsed = JSON.parse(content);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const map = new Map();
-        parsed.forEach((a) => {
-          if (a && a.id) {
-            if (a.scheduledDate && a.scheduledDate.includes(" to ")) {
-              a.scheduledDate = a.scheduledDate.split(" to ")[0].trim();
-            }
-            if (a.auditDates?.startDate) {
-              a.auditDates.endDate = a.auditDates.startDate;
-            }
-            map.set(a.id, a);
-          }
-        });
-        auditData.forEach((a) => a && a.id && !map.has(a.id) && map.set(a.id, a));
-        const merged = Array.from(map.values());
-        auditData.length = 0;
-        auditData.push(...merged);
-      }
-    }
-  } catch (e) {
-    // Ignore tmp read errors
-  }
-};
-
-const saveAuditsToDisk = (targetAudit = null) => {
-  try {
-    fs.writeFileSync(TMP_STORE_PATH, JSON.stringify(auditData), "utf-8");
-  } catch (e) {
-    // Ignore tmp write errors
-  }
-
-  if (mongoose.connection.readyState === 1) {
-    try {
-      if (targetAudit && targetAudit.id) {
-        const { _id, ...cleanAudit } = targetAudit;
-        Audit.findOneAndUpdate({ id: targetAudit.id }, cleanAudit, { upsert: true }).catch(() => { });
-      } else {
-        for (const item of auditData) {
-          if (item && item.id) {
-            const { _id, ...cleanItem } = item;
-            Audit.findOneAndUpdate({ id: item.id }, cleanItem, { upsert: true }).catch(() => { });
-          }
-        }
-      }
-    } catch (e) {
-      // Ignore Mongo write errors
-    }
-  }
-};
-
-// Initial load on container initialization
-loadAuditsFromDisk();
+import { resolveTransitionConflict } from "../utils/workflowTransitions.js";
 
 const formatNow = () => {
   const d = new Date();
   return d.toISOString().replace("T", " ").substring(0, 19);
 };
 
-// Helper to persist and broadcast system notifications
 const pushNotification = (title, text, targetRole = "all") =>
   persistNotification({ title, text, targetRole }, { broadcast: true });
 
-// POST /api/audit/sync - Client-driven sync to ensure serverless containers never lose newly scheduled audits
-export const syncAudits = (req, res) => {
-  try {
-    const { audits } = req.body;
-    if (Array.isArray(audits) && audits.length > 0) {
-      loadAuditsFromDisk();
-      const map = new Map();
-      auditData.forEach((a) => a && a.id && map.set(a.id, a));
-      audits.forEach((clientAudit) => {
-        if (!clientAudit || !clientAudit.id) return;
-        const existing = map.get(clientAudit.id);
-        if (!existing) {
-          map.set(clientAudit.id, clientAudit);
-        } else {
-          const clientStage = Number(clientAudit.stage) || 1;
-          const existingStage = Number(existing.stage) || 1;
-          if (clientStage >= existingStage) {
-            map.set(clientAudit.id, { ...existing, ...clientAudit });
-          }
-        }
-      });
-      auditData.length = 0;
-      auditData.push(...Array.from(map.values()));
-      saveAuditsToDisk();
+const sortAuditsList = (list) => {
+  const dummyIds = new Set(["IA-2026-001", "IA-2026-002", "IA-2026-003"]);
+  return [...list].sort((a, b) => {
+    const aIsNew = a.isUserCreated === true || a.isNew === true || (!dummyIds.has(a.id) && !a.id?.endsWith("-001") && !a.id?.endsWith("-002") && !a.id?.endsWith("-003"));
+    const bIsNew = b.isUserCreated === true || b.isNew === true || (!dummyIds.has(b.id) && !b.id?.endsWith("-001") && !b.id?.endsWith("-002") && !b.id?.endsWith("-003"));
+    if (aIsNew && !bIsNew) return -1;
+    if (!aIsNew && bIsNew) return 1;
+    if (aIsNew && bIsNew) {
+      const aTime = a.createdAt || 0;
+      const bTime = b.createdAt || 0;
+      if (bTime !== aTime) return bTime - aTime;
+      return (b.id || "").localeCompare(a.id || "");
     }
-    res.json({ success: true, count: auditData.length, data: auditData });
+    return (a.id || "").localeCompare(b.id || "");
+  });
+};
+
+// POST /api/audit/sync - Non-destructive compatibility endpoint (MongoDB remains authoritative)
+export const syncAudits = async (req, res) => {
+  try {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot synchronize internal audits.")) return;
+
+    const dbAudits = await Audit.find({}).lean();
+    const sorted = sortAuditsList(dbAudits.map(normalizeUserCreatedRecord));
+    res.json({ success: true, count: sorted.length, data: sorted });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
-// GET /api/audit (Role-filtered)
-export const getAllAudits = (req, res) => {
+// GET /api/audit (Role-filtered, strictly from MongoDB)
+export const getAllAudits = async (req, res) => {
   try {
-    loadAuditsFromDisk();
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot fetch internal audits.")) return;
+
     let userRole = req.user?.role;
     let userName = req.user?.name;
 
@@ -142,10 +65,10 @@ export const getAllAudits = (req, res) => {
       } catch (e) { }
     }
 
-    let list = [...auditData];
+    const rawList = await Audit.find({}).lean();
+    let list = rawList.map(normalizeUserCreatedRecord);
 
     if (userRole === "owner") {
-      // Course coordinator only sees their own process once schedule is shared by QMS (stage >= 3)
       list = list.filter(
         (a) =>
           a.stage >= 3 &&
@@ -153,24 +76,10 @@ export const getAllAudits = (req, res) => {
             (userName && a.internalAuditee?.name && a.internalAuditee.name.toLowerCase().includes(userName.toLowerCase())))
       );
     } else if (userRole === "auditor") {
-      // Auditor conducts audits once schedule has been officially shared by QMS (stage >= 3)
       list = list.filter((a) => a.stage >= 3);
     }
 
-    const dummyIds = new Set(["IA-2026-001", "IA-2026-002", "IA-2026-003"]);
-    const sorted = list.sort((a, b) => {
-      const aIsNew = a.isNew === true || (!dummyIds.has(a.id) && !a.id?.endsWith("-001") && !a.id?.endsWith("-002") && !a.id?.endsWith("-003"));
-      const bIsNew = b.isNew === true || (!dummyIds.has(b.id) && !b.id?.endsWith("-001") && !b.id?.endsWith("-002") && !b.id?.endsWith("-003"));
-      if (aIsNew && !bIsNew) return -1;
-      if (!aIsNew && bIsNew) return 1;
-      if (aIsNew && bIsNew) {
-        const aTime = a.createdAt || 0;
-        const bTime = b.createdAt || 0;
-        if (bTime !== aTime) return bTime - aTime;
-        return b.id.localeCompare(a.id);
-      }
-      return a.id.localeCompare(b.id);
-    });
+    const sorted = sortAuditsList(list);
     res.json({ success: true, count: sorted.length, data: sorted });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -178,45 +87,42 @@ export const getAllAudits = (req, res) => {
 };
 
 // GET /api/audit/:id
-export const getAuditById = (req, res) => {
+export const getAuditById = async (req, res) => {
   try {
-    const audit = auditData.find((a) => a.id === req.params.id);
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot fetch internal audit.")) return;
+
+    const audit = await Audit.findOne({ id: req.params.id }).lean();
     if (!audit) {
       return res.status(404).json({ success: false, message: "Internal Audit not found" });
     }
-    res.json({ success: true, data: audit });
+    res.json({ success: true, data: normalizeUserCreatedRecord(audit) });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
 // POST /api/audit - Schedule New Internal Audit (Submitted to Trust Head for Approval)
-export const createAudit = (req, res) => {
+export const createAudit = async (req, res) => {
   try {
     const {
+      id: requestedId,
       title,
       process,
       processId,
       date,
       startDate: rawStartDate,
-      endDate: rawEndDate,
+      venue,
+      scope,
+      objectives,
       internalAuditor,
       internalAuditee,
-      scope,
-      venue,
-      notes
+      scheduledBy
     } = req.body;
 
-    const finalDate = date || rawStartDate;
-    const startDate = rawStartDate || finalDate;
-    const endDate = rawEndDate || finalDate;
+    const startDate = date || rawStartDate;
 
-    if (!startDate || !endDate) {
-      return res.status(400).json({ success: false, message: "Audit date is required." });
-    }
-
-    if (!process) {
-      return res.status(400).json({ success: false, message: "Audit process is required." });
+    if (!title || !process || !startDate) {
+      return res.status(400).json({ success: false, message: "Title, process, and audit date are required." });
     }
 
     if (!internalAuditor || !internalAuditor.name) {
@@ -227,112 +133,137 @@ export const createAudit = (req, res) => {
       return res.status(400).json({ success: false, message: "Internal Auditee assignment is required." });
     }
 
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot schedule internal audit.")) return;
+
     const year = new Date().getFullYear();
-    const existingForYear = auditData.filter((a) => a.id.startsWith(`IA-${year}`));
-    const seq = String(existingForYear.length + 1).padStart(3, "0");
-    const id = req.body.id || `IA-${year}-${seq}`;
+    const explicitId = typeof requestedId === "string" ? requestedId.trim() : "";
+    if (explicitId) {
+      const existsInDb = await Audit.exists({ id: explicitId });
+      if (existsInDb) {
+        return res.status(409).json({ success: false, message: `Internal Audit with ID '${explicitId}' already exists.` });
+      }
+    }
+
+    const id = explicitId || (await generateAuditId(year));
 
     const scheduledDateStr = startDate;
     const auditorName = internalAuditor.name;
     const auditeeName = internalAuditee.name;
-    const scheduledByName = req.user?.name || "QMS Coordinator";
-    const scheduledByRole = req.user?.roleTitle || "QMS Coordinator";
+    const userCreatedFlag =
+      typeof req.body.isUserCreated === "boolean"
+        ? req.body.isUserCreated
+        : typeof req.body.isNew === "boolean"
+          ? Boolean(req.body.isNew)
+          : true;
 
     const newAudit = {
       id,
-      isNew: req.body.isNew !== undefined ? req.body.isNew : true,
+      isUserCreated: userCreatedFlag,
+      isNew: userCreatedFlag,
       createdAt: req.body.createdAt || Date.now(),
-      title: title || `${process} Internal Quality Audit`,
+      title,
       process,
-      processId: processId || "PROC-01",
-      auditDates: {
-        startDate,
-        endDate: startDate
-      },
+      processId: processId || "PROC-001",
+      date: startDate,
+      startDate,
+      endDate: startDate,
       scheduledDate: scheduledDateStr,
-      internalAuditor: {
-        id: internalAuditor.id || "IA001",
-        name: auditorName,
-        role: internalAuditor.role || "Internal Auditor",
-        email: internalAuditor.email || `${auditorName.toLowerCase().replace(/\s+/g, ".")}@cdac.in`,
-        department: internalAuditor.department || "Internal Quality Audit Cell"
-      },
-      internalAuditee: {
-        id: internalAuditee.id || "CC001",
-        name: auditeeName,
-        role: internalAuditee.role || "Course Coordinator",
-        email: internalAuditee.email || `${auditeeName.toLowerCase().replace(/\s+/g, ".")}@cdac.in`,
-        department: internalAuditee.department || "Academic Division"
-      },
-      scheduledBy: {
-        name: scheduledByName,
-        role: scheduledByRole,
-        scheduledAt: formatNow()
-      },
-      scope: scope || `Verification of standard operating procedures, documentation records, and ISO 9001:2015 Clause compliance for ${process}.`,
-      venue: venue || "Academic Section & QMS Portal",
-      notes: notes || "",
-      // Stage 2: Awaiting Trust Head Approval
+      auditDates: { startDate, endDate: startDate },
+      venue: venue || "Academic Operations Wing / Main Boardroom",
+      scope: scope || `Full quality conformance & ISO 9001:2015 operational audit for ${process}.`,
+      objectives: objectives || "Verify procedural adherence, records accuracy, and continuous quality improvement.",
       status: "Awaiting Trust Head Approval",
       stage: 2,
       stageLabel: "Awaiting Trust Head Approval",
-
+      scheduledBy: {
+        name: req.user?.name || scheduledBy?.name || "QMS Coordinator",
+        role: req.user?.roleTitle || "QMS Coordinator",
+        date: formatNow()
+      },
+      internalAuditor: {
+        id: internalAuditor.id || "IA-001",
+        name: auditorName,
+        department: internalAuditor.department || "Internal Quality Audit",
+        email: internalAuditor.email || "auditor@cdac.in"
+      },
+      internalAuditee: {
+        id: internalAuditee.id || "CC-001",
+        name: auditeeName,
+        department: internalAuditee.department || process,
+        email: internalAuditee.email || "coordinator@cdac.in"
+      },
       scheduleShared: null,
       trustHeadConfirmation: null,
       noticingSheet: null,
       ncDocs: null,
       auditeeClosure: null,
       qmsFinalClosure: null,
-
       timeline: [
         {
-          action: "Audit Scheduled",
-          actor: `${scheduledByName} (${scheduledByRole})`,
+          action: "Audit Scheduled & Sent to Trust Head",
+          actor: `${req.user?.name || "QMS Coordinator"} (QMS Coordinator)`,
           timestamp: formatNow(),
-          details: `Scheduled ${process} audit for ${scheduledDateStr}. Automatically submitted to Trust Head for formal ratification & approval.`
+          details: `Scheduled ${process} audit for ${scheduledDateStr}. Auditor: ${auditorName}, Auditee: ${auditeeName}. Automatically submitted to Trust Head for approval.`
         }
       ]
     };
 
-    auditData.unshift(newAudit);
-    saveAuditsToDisk();
+    const { isNew: _ignoreIsNew, ...auditToCreate } = newAudit;
+    const createdDoc = await Audit.create(auditToCreate);
+    if (explicitId) {
+      await advanceCounterAboveExplicitId(`IA-${year}`, explicitId, Audit, {
+        regex: new RegExp(`^IA-${year}-(\\d+)$`)
+      });
+    }
+    const createdRecord = normalizeUserCreatedRecord(createdDoc.toObject());
 
-    // Push automatic notification to Trust Head (Action Required: Confirm Schedule)
-    pushNotification(
-      "New Internal Audit Scheduled - Approval Required",
-      `Internal Audit (${newAudit.id}) for ${newAudit.process} scheduled for ${scheduledDateStr}. Please review and approve the schedule.`,
+    await pushNotification(
+      "Internal Audit Approval Required",
+      `QMS Coordinator scheduled "${title}" (${process}) for ${scheduledDateStr}. Please review and approve the schedule.`,
       "Head"
     );
 
-    // Push notification to QMS Coordinator
-    pushNotification(
-      "Internal Audit Scheduled",
-      `Internal Audit (${newAudit.id}) for ${newAudit.process} scheduled. Submitted to Trust Head for approval.`,
+    await pushNotification(
+      "Audit Schedule Sent for Approval",
+      `Internal Audit schedule ${id} (${process}) sent to Trust Head for approval.`,
       "qm"
     );
 
     broadcastRealtimeEvent("audit_scheduled", {
-      auditId: newAudit.id,
-      process: newAudit.process,
-      title: newAudit.title,
-      scheduledBy: scheduledByName
+      auditId: id,
+      title,
+      process,
+      scheduledDate: scheduledDateStr
     });
 
     res.status(201).json({
       success: true,
-      message: `Internal Audit ${newAudit.id} scheduled and submitted to Trust Head for approval.`,
-      data: newAudit
+      message: "Internal Audit scheduled & sent to Trust Head for approval.",
+      data: createdRecord
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    if (isDuplicateKeyError(error)) {
+      return res.status(409).json({ success: false, message: "Internal Audit ID already exists." });
+    }
+    const code = error.statusCode || (error.name === "ValidationError" ? 400 : 500);
+    res.status(code).json({ success: false, message: error.message });
   }
 };
 
 // POST /api/audit/:id/confirm-schedule - Trust Head approves audit schedule
-export const confirmSchedule = (req, res) => {
+export const confirmSchedule = async (req, res) => {
   try {
-    const audit = auditData.find((a) => a.id === req.params.id);
-    if (!audit) {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot approve audit schedule.")) return;
+
+    if (req.user?.role !== "Head") {
+      return res.status(403).json({
+        success: false,
+        message: "Unauthorized: Only Trust Head can confirm the audit schedule."
+      });
+    }
+
+    const existing = await Audit.findOne({ id: req.params.id }).lean();
+    if (!existing) {
       return res.status(404).json({ success: false, message: "Internal Audit not found" });
     }
 
@@ -340,7 +271,7 @@ export const confirmSchedule = (req, res) => {
     const userRole = req.user?.roleTitle || "Trust Head";
     const remarks = req.body?.remarks || "Audit schedule ratified and authorized for execution.";
 
-    audit.trustHeadConfirmation = {
+    const trustHeadConfirmation = {
       confirmed: true,
       confirmedBy: userName,
       confirmedRole: userRole,
@@ -348,20 +279,46 @@ export const confirmSchedule = (req, res) => {
       remarks
     };
 
-    audit.status = "Approved by Trust Head";
-    audit.stage = 2.5;
-    audit.stageLabel = "Approved by Trust Head (Pending QMS Distribution)";
-
-    audit.timeline.push({
+    const timelineEntry = {
       action: "Schedule Approved by Trust Head",
       actor: `${userName} (${userRole})`,
       timestamp: formatNow(),
       details: `Trust Head ratified the audit schedule. Automated approval notification dispatched to QMS Coordinator to distribute schedule.`
-    });
-    saveAuditsToDisk();
+    };
 
-    // Automatically send message / notification to QMS Coordinator ONLY
-    pushNotification(
+    const updated = await Audit.findOneAndUpdate(
+      {
+        id: existing.id,
+        stage: 2,
+        "trustHeadConfirmation.confirmed": { $ne: true }
+      },
+      {
+        $set: {
+          trustHeadConfirmation,
+          status: "Approved by Trust Head",
+          stage: 2.5,
+          stageLabel: "Approved by Trust Head (Pending QMS Distribution)"
+        },
+        $push: { timeline: timelineEntry }
+      },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updated) {
+      return resolveTransitionConflict(
+        res,
+        Audit,
+        req.params.id,
+        "Internal Audit",
+        (cur) =>
+          cur.trustHeadConfirmation?.confirmed || cur.stage > 2
+            ? `Schedule has already been confirmed or advanced (stage ${cur.stage}, status: ${cur.status}).`
+            : `Cannot confirm schedule at stage ${cur.stage} (${cur.status}). Expected stage 2.`
+      );
+    }
+
+    const audit = normalizeUserCreatedRecord(updated);
+
+    await pushNotification(
       "Audit Schedule Approved by Trust Head",
       `Trust Head (${userName}) has approved the audit schedule for ${audit.process} (${audit.id}). You can now share the schedule with Course Coordinators, Trust Head, and Internal Auditors.`,
       "qm"
@@ -384,63 +341,93 @@ export const confirmSchedule = (req, res) => {
 };
 
 // POST /api/audit/:id/share-schedule - QMS Coordinator shares schedule to Course Coordinators, Trust Head & Auditors
-export const shareSchedule = (req, res) => {
+export const shareSchedule = async (req, res) => {
   try {
-    const audit = auditData.find((a) => a.id === req.params.id);
-    if (!audit) {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot share audit schedule.")) return;
+
+    if (req.user?.role !== "qm") {
+      return res.status(403).json({
+        success: false,
+        message: "Unauthorized: Only QMS Coordinator can share the audit schedule."
+      });
+    }
+
+    const existing = await Audit.findOne({ id: req.params.id }).lean();
+    if (!existing) {
       return res.status(404).json({ success: false, message: "Internal Audit not found" });
     }
 
     const userName = req.user?.name || "QMS Coordinator";
     const userRole = req.user?.roleTitle || "QMS Coordinator";
 
-    audit.scheduleShared = {
+    const scheduleShared = {
       shared: true,
       sharedAt: formatNow(),
       sharedBy: `${userName} (${userRole})`,
-      docTitle: `Internal_Audit_Schedule_${audit.id}.pdf`,
+      docTitle: `Internal_Audit_Schedule_${existing.id}.pdf`,
       recipients: [
-        { role: "Course Coordinator (Auditee)", name: audit.internalAuditee?.name, email: audit.internalAuditee?.email },
+        { role: "Course Coordinator (Auditee)", name: existing.internalAuditee?.name, email: existing.internalAuditee?.email },
         { role: "Trust Head", name: "Trust Head", email: "trusthead@cdac.in" },
-        { role: "Internal Auditor", name: audit.internalAuditor?.name, email: audit.internalAuditor?.email }
+        { role: "Internal Auditor", name: existing.internalAuditor?.name, email: existing.internalAuditor?.email }
       ]
     };
 
-    audit.status = "Schedule Dispatched";
-    audit.stage = 3;
-    audit.stageLabel = "Schedule Dispatched (Audit in Progress)";
-
-    audit.timeline.push({
+    const timelineEntry = {
       action: "Schedule Dispatched to All Stakeholders",
       actor: `${userName} (${userRole})`,
       timestamp: formatNow(),
-      details: `QMS Coordinator officially dispatched confirmed audit schedule to Course Coordinator (${audit.internalAuditee?.name}), Trust Head (Trust Head), and Internal Auditor (${audit.internalAuditor?.name}).`
-    });
-    saveAuditsToDisk();
+      details: `QMS Coordinator officially dispatched confirmed audit schedule to Course Coordinator (${existing.internalAuditee?.name}), Trust Head (Trust Head), and Internal Auditor (${existing.internalAuditor?.name}).`
+    };
 
-    // Notify Course Coordinator (Auditee)
-    pushNotification(
+    const updated = await Audit.findOneAndUpdate(
+      {
+        id: existing.id,
+        stage: 2.5,
+        "trustHeadConfirmation.confirmed": true,
+        "scheduleShared.shared": { $ne: true }
+      },
+      {
+        $set: {
+          scheduleShared,
+          status: "Schedule Dispatched",
+          stage: 3,
+          stageLabel: "Schedule Dispatched (Audit in Progress)"
+        },
+        $push: { timeline: timelineEntry }
+      },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updated) {
+      return resolveTransitionConflict(
+        res,
+        Audit,
+        req.params.id,
+        "Internal Audit",
+        (cur) =>
+          cur.scheduleShared?.shared || cur.stage >= 3
+            ? `Audit schedule has already been shared (stage ${cur.stage}, status: ${cur.status}).`
+            : `Cannot share schedule before Trust Head approval at stage 2.5 (current stage ${cur.stage}, status: ${cur.status}).`
+      );
+    }
+
+    const audit = normalizeUserCreatedRecord(updated);
+
+    await pushNotification(
       "Internal Audit Schedule Announced",
       `Internal Audit (${audit.id}) for ${audit.process} scheduled for ${audit.scheduledDate}. Auditor: ${audit.internalAuditor?.name}.`,
       "owner"
     );
-
-    // Notify Internal Auditor (Now they can conduct the audit and submit sheet to QMS)
-    pushNotification(
+    await pushNotification(
       "Internal Audit Assignment - Ready for Execution",
       `Audit schedule for ${audit.process} (${audit.id}) has been shared. Please conduct audit inspection and submit Noticing Sheet to QMS Coordinator.`,
       "auditor"
     );
-
-    // Notify Trust Head
-    pushNotification(
+    await pushNotification(
       "Audit Schedule Dispatched",
       `Internal Audit (${audit.id}) schedule has been dispatched to all stakeholders.`,
       "Head"
     );
-
-    // Notify QMS
-    pushNotification(
+    await pushNotification(
       "Audit Schedule Dispatched to All",
       `Schedule for ${audit.process} (${audit.id}) shared with Course Coordinators, Trust Head, and Internal Auditors.`,
       "qm"
@@ -463,22 +450,25 @@ export const shareSchedule = (req, res) => {
 };
 
 // POST /api/audit/:id/noticing-sheet - Internal Auditor shares Noticing Sheet to QMS Coordinator
-export const submitNoticingSheet = (req, res) => {
+export const submitNoticingSheet = async (req, res) => {
   try {
-    const audit = auditData.find((a) => a.id === req.params.id);
-    if (!audit) {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot submit noticing sheet.")) return;
+
+    if (req.user?.role !== "auditor") {
+      return res.status(403).json({
+        success: false,
+        message: "Unauthorized: Only Internal Auditor can submit the Noticing Sheet."
+      });
+    }
+
+    const existing = await Audit.findOne({ id: req.params.id }).lean();
+    if (!existing) {
       return res.status(404).json({ success: false, message: "Internal Audit not found" });
     }
 
-    const userName = req.user?.name || audit.internalAuditor.name || "Internal Auditor";
+    const userName = req.user?.name || existing.internalAuditor?.name || "Internal Auditor";
     const userRole = req.user?.roleTitle || "Internal Auditor";
-    const {
-      sheetNo,
-      summary,
-      findings,
-      fileName,
-      fileData
-    } = req.body;
+    const { sheetNo, summary, findings, fileName, fileData } = req.body || {};
 
     const parsedFindings = Array.isArray(findings) && findings.length > 0 ? findings : [
       {
@@ -490,31 +480,58 @@ export const submitNoticingSheet = (req, res) => {
       }
     ];
 
-    audit.noticingSheet = {
+    const noticingSheet = {
       submitted: true,
       sheetNo: sheetNo || `NS-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 900))}`,
       submittedBy: `${userName} (${userRole})`,
       submittedAt: formatNow(),
-      fileName: fileName || `Noticing_Sheet_${audit.id}.pdf`,
+      fileName: fileName || `Noticing_Sheet_${existing.id}.pdf`,
       fileData: fileData || null,
       summary: summary || "Auditing completed across operational records. Identified actionable non-conformance items.",
       findings: parsedFindings
     };
 
-    audit.status = "Noticing Sheet Submitted";
-    audit.stage = 4;
-    audit.stageLabel = "Noticing Sheet Submitted (Under QMS Review)";
-
-    audit.timeline.push({
+    const timelineEntry = {
       action: "Noticing Sheet Submitted",
       actor: `${userName} (${userRole})`,
       timestamp: formatNow(),
-      details: `Internal Auditor submitted Noticing Sheet (${audit.noticingSheet.sheetNo}) to QMS Coordinator only.`
-    });
-    saveAuditsToDisk();
+      details: `Internal Auditor submitted Noticing Sheet (${noticingSheet.sheetNo}) to QMS Coordinator only.`
+    };
 
-    // Automatically send notification to QMS Coordinator ONLY
-    pushNotification(
+    const updated = await Audit.findOneAndUpdate(
+      {
+        id: existing.id,
+        stage: 3,
+        "scheduleShared.shared": true,
+        "noticingSheet.submitted": { $ne: true }
+      },
+      {
+        $set: {
+          noticingSheet,
+          status: "Noticing Sheet Submitted",
+          stage: 4,
+          stageLabel: "Noticing Sheet Submitted (Under QMS Review)"
+        },
+        $push: { timeline: timelineEntry }
+      },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updated) {
+      return resolveTransitionConflict(
+        res,
+        Audit,
+        req.params.id,
+        "Internal Audit",
+        (cur) =>
+          cur.noticingSheet?.submitted || cur.stage >= 4
+            ? `Noticing Sheet has already been submitted (stage ${cur.stage}, status: ${cur.status}).`
+            : `Cannot submit Noticing Sheet before schedule is shared at stage 3 (current stage ${cur.stage}, status: ${cur.status}).`
+      );
+    }
+
+    const audit = normalizeUserCreatedRecord(updated);
+
+    await pushNotification(
       "Noticing Sheet Submitted by Auditor",
       `Internal Auditor (${userName}) submitted Noticing Sheet for ${audit.process} (${audit.id}). Please review and share NC Docs.`,
       "qm"
@@ -537,50 +554,85 @@ export const submitNoticingSheet = (req, res) => {
 };
 
 // POST /api/audit/:id/share-nc-docs - QMS Coordinator reviews & shares NC docs to Auditor & Auditee
-export const shareNCDocs = (req, res) => {
+export const shareNCDocs = async (req, res) => {
   try {
-    const audit = auditData.find((a) => a.id === req.params.id);
-    if (!audit) {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot share NC documents.")) return;
+
+    if (req.user?.role !== "qm") {
+      return res.status(403).json({
+        success: false,
+        message: "Unauthorized: Only QMS Coordinator can share NC documents."
+      });
+    }
+
+    const existing = await Audit.findOne({ id: req.params.id }).lean();
+    if (!existing) {
       return res.status(404).json({ success: false, message: "Internal Audit not found" });
     }
 
     const userName = req.user?.name || "QMS Coordinator";
     const userRole = req.user?.roleTitle || "QMS Coordinator";
-    const { remarks, fileName } = req.body;
+    const { remarks, fileName } = req.body || {};
 
-    audit.ncDocs = {
+    const ncDocs = {
       shared: true,
       sharedBy: `${userName} (${userRole})`,
       sharedAt: formatNow(),
-      fileName: fileName || `NC_Formal_Notice_${audit.id}.pdf`,
+      fileName: fileName || `NC_Formal_Notice_${existing.id}.pdf`,
       remarks: remarks || "Noticing Sheet reviewed and validated. Formal Non-Conformance notice issued to Auditee for corrective action.",
       sharedWith: [
-        { role: "Internal Auditor", name: audit.internalAuditor.name, email: audit.internalAuditor.email },
-        { role: "Internal Auditee (Course Coordinator)", name: audit.internalAuditee.name, email: audit.internalAuditee.email }
+        { role: "Internal Auditor", name: existing.internalAuditor?.name, email: existing.internalAuditor?.email },
+        { role: "Internal Auditee (Course Coordinator)", name: existing.internalAuditee?.name, email: existing.internalAuditee?.email }
       ]
     };
 
-    audit.status = "NC Docs Shared";
-    audit.stage = 5;
-    audit.stageLabel = "NC Docs Shared (Action Required: Auditee CAPA)";
-
-    audit.timeline.push({
+    const timelineEntry = {
       action: "NC Docs Shared",
       actor: `${userName} (${userRole})`,
       timestamp: formatNow(),
-      details: `QMS Coordinator reviewed Noticing Sheet and shared official NC Docs with ${audit.internalAuditee.name} (Auditee) and ${audit.internalAuditor.name} (Auditor).`
-    });
-    saveAuditsToDisk();
+      details: `QMS Coordinator reviewed Noticing Sheet and shared official NC Docs with ${existing.internalAuditee?.name} (Auditee) and ${existing.internalAuditor?.name} (Auditor).`
+    };
 
-    // Notify Auditee (Course Coordinator) to take corrective action and close
-    pushNotification(
+    const updated = await Audit.findOneAndUpdate(
+      {
+        id: existing.id,
+        stage: 4,
+        "noticingSheet.submitted": true,
+        "ncDocs.shared": { $ne: true }
+      },
+      {
+        $set: {
+          ncDocs,
+          status: "NC Docs Shared",
+          stage: 5,
+          stageLabel: "NC Docs Shared (Action Required: Auditee CAPA)"
+        },
+        $push: { timeline: timelineEntry }
+      },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updated) {
+      return resolveTransitionConflict(
+        res,
+        Audit,
+        req.params.id,
+        "Internal Audit",
+        (cur) =>
+          cur.ncDocs?.shared || cur.stage >= 5
+            ? `NC Docs have already been shared (stage ${cur.stage}, status: ${cur.status}).`
+            : `Cannot share NC Docs before Noticing Sheet is submitted at stage 4 (current stage ${cur.stage}, status: ${cur.status}).`
+      );
+    }
+
+    const audit = normalizeUserCreatedRecord(updated);
+
+    await pushNotification(
       "NC Docs Issued - Corrective Action Required",
       `QMS Coordinator has issued NC Docs for ${audit.process} (${audit.id}). Please review findings, take corrective action, and close the NC.`,
       "owner"
     );
 
-    // Notify Auditor
-    pushNotification(
+    await pushNotification(
       "NC Docs Distributed to Auditee",
       `NC Docs for ${audit.process} (${audit.id}) have been issued to Course Coordinator by QMS Coordinator.`,
       "auditor"
@@ -603,55 +655,86 @@ export const shareNCDocs = (req, res) => {
 };
 
 // POST /api/audit/:id/auditee-close - Auditee implements corrective action & closes NC
-export const auditeeClose = (req, res) => {
+export const auditeeClose = async (req, res) => {
   try {
-    const audit = auditData.find((a) => a.id === req.params.id);
-    if (!audit) {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot close NC.")) return;
+
+    if (req.user?.role !== "owner") {
+      return res.status(403).json({
+        success: false,
+        message: "Unauthorized: Only the Auditee (Course Coordinator) can close NC action items."
+      });
+    }
+
+    const existing = await Audit.findOne({ id: req.params.id }).lean();
+    if (!existing) {
       return res.status(404).json({ success: false, message: "Internal Audit not found" });
     }
 
-    const userName = req.user?.name || audit.internalAuditee.name || "Course Coordinator";
+    const userName = req.user?.name || existing.internalAuditee?.name || "Course Coordinator";
     const userRole = req.user?.roleTitle || "Course Coordinator";
-    const {
-      rootCause,
-      correctiveAction,
-      evidenceFileName,
-      remarks
-    } = req.body;
+    const { rootCause, correctiveAction, evidenceFileName, remarks } = req.body;
 
     if (!correctiveAction) {
       return res.status(400).json({ success: false, message: "Corrective Action taken description is required." });
     }
 
-    audit.auditeeClosure = {
+    const auditeeClosure = {
       closed: true,
       closedBy: `${userName} (${userRole})`,
       closedAt: formatNow(),
       rootCause: rootCause || "Operational procedure delay during transition period.",
       correctiveAction,
-      evidenceFileName: evidenceFileName || `CAPA_Evidence_${audit.id}.pdf`,
+      evidenceFileName: evidenceFileName || `CAPA_Evidence_${existing.id}.pdf`,
       remarks: remarks || "Corrective actions completed and validated. Passed to QMS Coordinator for final review."
     };
 
-    audit.status = "Pending QMS Sign-off";
-    audit.stage = 6;
-    audit.stageLabel = "Process Closed by Auditee (Pending QMS Sign-off)";
-
-    audit.timeline.push({
+    const timelineEntry = {
       action: "Audit Process Closed by Auditee",
       actor: `${userName} (${userRole})`,
       timestamp: formatNow(),
       details: `Corrective Action Plan & Evidence submitted by ${userRole}. Passed to QMS Coordinator for final sign-off.`
-    });
-    saveAuditsToDisk();
+    };
 
-    // Notify QMS Coordinator for final sign-off and all stakeholders
-    pushNotification(
+    const updated = await Audit.findOneAndUpdate(
+      {
+        id: existing.id,
+        stage: 5,
+        "ncDocs.shared": true,
+        "auditeeClosure.closed": { $ne: true }
+      },
+      {
+        $set: {
+          auditeeClosure,
+          status: "Pending QMS Sign-off",
+          stage: 6,
+          stageLabel: "Process Closed by Auditee (Pending QMS Sign-off)"
+        },
+        $push: { timeline: timelineEntry }
+      },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updated) {
+      return resolveTransitionConflict(
+        res,
+        Audit,
+        req.params.id,
+        "Internal Audit",
+        (cur) =>
+          cur.auditeeClosure?.closed || cur.stage >= 6
+            ? `Auditee closure has already been submitted (stage ${cur.stage}, status: ${cur.status}).`
+            : `Cannot close NC before NC Docs are shared at stage 5 (current stage ${cur.stage}, status: ${cur.status}).`
+      );
+    }
+
+    const audit = normalizeUserCreatedRecord(updated);
+
+    await pushNotification(
       "Audit Process Closed by Auditee - Final Sign-off Required",
       `Internal audit process for ${audit.process} (${audit.id}) has been closed by ${userName} with CAPA. Passed to QMS Coordinator for final sign-off.`,
       "qm"
     );
-    pushNotification(
+    await pushNotification(
       "Audit Process Closed & Passed to QMS",
       `Internal audit process for ${audit.process} (${audit.id}) has been closed by ${userName} and passed to QMS Coordinator for final sign-off.`,
       "all"
@@ -674,18 +757,27 @@ export const auditeeClose = (req, res) => {
 };
 
 // POST /api/audit/:id/final-close - QMS Coordinator closes audit, completing entire process
-export const finalCloseAudit = (req, res) => {
+export const finalCloseAudit = async (req, res) => {
   try {
-    const audit = auditData.find((a) => a.id === req.params.id);
-    if (!audit) {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot complete audit.")) return;
+
+    if (req.user?.role !== "qm") {
+      return res.status(403).json({
+        success: false,
+        message: "Unauthorized: Only QMS Coordinator can perform final audit sign-off."
+      });
+    }
+
+    const existing = await Audit.findOne({ id: req.params.id }).lean();
+    if (!existing) {
       return res.status(404).json({ success: false, message: "Internal Audit not found" });
     }
 
     const userName = req.user?.name || "QMS Coordinator";
     const userRole = req.user?.roleTitle || "QMS Coordinator";
-    const { remarks } = req.body;
+    const { remarks } = req.body || {};
 
-    audit.qmsFinalClosure = {
+    const qmsFinalClosure = {
       closed: true,
       closedBy: `${userName} (${userRole})`,
       closedAt: formatNow(),
@@ -693,20 +785,47 @@ export const finalCloseAudit = (req, res) => {
       completedAt: formatNow()
     };
 
-    audit.status = "Completed";
-    audit.stage = 7;
-    audit.stageLabel = "Completed / Closed";
-
-    audit.timeline.push({
+    const timelineEntry = {
       action: "Final Audit Closed",
       actor: `${userName} (${userRole})`,
       timestamp: formatNow(),
       details: `QMS Coordinator verified CAPA effectiveness and closed the entire audit process.`
-    });
-    saveAuditsToDisk();
+    };
 
-    // Notify all stakeholders that the audit is officially completed
-    pushNotification(
+    const updated = await Audit.findOneAndUpdate(
+      {
+        id: existing.id,
+        stage: 6,
+        "auditeeClosure.closed": true,
+        "qmsFinalClosure.closed": { $ne: true }
+      },
+      {
+        $set: {
+          qmsFinalClosure,
+          status: "Completed",
+          stage: 7,
+          stageLabel: "Completed / Closed"
+        },
+        $push: { timeline: timelineEntry }
+      },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updated) {
+      return resolveTransitionConflict(
+        res,
+        Audit,
+        req.params.id,
+        "Internal Audit",
+        (cur) =>
+          cur.qmsFinalClosure?.closed || cur.stage >= 7
+            ? `Internal Audit has already been finalized and closed (stage ${cur.stage}, status: ${cur.status}).`
+            : `Cannot finalize audit before Auditee closure at stage 6 (current stage ${cur.stage}, status: ${cur.status}).`
+      );
+    }
+
+    const audit = normalizeUserCreatedRecord(updated);
+
+    await pushNotification(
       "Internal Audit Completed & Officially Closed",
       `Internal Audit (${audit.id}) for ${audit.process} has been fully completed and closed by QMS Coordinator (${userName}). The entire audit workflow is complete.`,
       "all"
@@ -729,12 +848,15 @@ export const finalCloseAudit = (req, res) => {
 };
 
 // GET /api/audit/:id/download/:type - Download simulated official Audit Document / Certificate
-export const downloadAuditDoc = (req, res) => {
+export const downloadAuditDoc = async (req, res) => {
   try {
-    const audit = auditData.find((a) => a.id === req.params.id);
-    if (!audit) {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot download audit report.")) return;
+
+    const rawAudit = await Audit.findOne({ id: req.params.id }).lean();
+    if (!rawAudit) {
       return res.status(404).json({ success: false, message: "Internal Audit not found" });
     }
+    const audit = normalizeUserCreatedRecord(rawAudit);
 
     const type = req.params.type || "full";
     const fileName = `Audit_${audit.id}_${type.toUpperCase()}.txt`;
@@ -751,7 +873,7 @@ PROCESS AUDITED:       ${audit.process}
 SCHEDULED DATES:       ${audit.scheduledDate}
 VENUE / MODE:          ${audit.venue}
 CURRENT STAGE:         Stage ${audit.stage}/7 - ${audit.stageLabel}
-OVERALL STATUS:        ${audit.status.toUpperCase()}
+OVERALL STATUS:        ${String(audit.status || "").toUpperCase()}
 
 --------------------------------------------------------------------------------
 KEY STAKEHOLDERS & PARTICIPANTS
@@ -805,7 +927,7 @@ ${(audit.noticingSheet?.findings || []).map((f, i) => `   [${i + 1}] ${f.id} (${
 --------------------------------------------------------------------------------
 AUDIT TRAIL & LOGS
 --------------------------------------------------------------------------------
-${audit.timeline.map((t, idx) => `[${idx + 1}] ${t.timestamp} | ${t.action} | ${t.actor}\n    -> ${t.details}`).join("\n")}
+${(audit.timeline || []).map((t, idx) => `[${idx + 1}] ${t.timestamp} | ${t.action} | ${t.actor}\n    -> ${t.details}`).join("\n")}
 
 ================================================================================
 Certified ISO 9001:2015 Quality Record • Electronically Signed & Verified

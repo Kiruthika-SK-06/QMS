@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Plus, Save } from "lucide-react";
+import { AlertCircle, Plus, Save } from "lucide-react";
 import Modal from "./Modal";
 import { useApp } from "../../context/AppContext";
 import CustomSelect from "../common/CustomSelect";
@@ -21,11 +21,49 @@ export default function TaskModal({ task, onClose, onSave }) {
     status: task?.status || "Pending",
     priority: task?.priority || "Medium"
   });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
-  const update = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  const update = (key, value) => {
+    if (error) setError("");
+    setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const handleSubmit = async () => {
+    if (saving || !form.title.trim()) return;
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(form);
+    } catch (err) {
+      setError(err?.message || "Failed to save task. Please verify your connection and try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <Modal title={task ? `Edit Task: ${formatTaskTitle(task.title || task.name)}` : "Assign task"} onClose={onClose}>
+      {error && (
+        <div
+          role="alert"
+          style={{
+            padding: "10px 14px",
+            background: "#fee2e2",
+            color: "#991b1b",
+            borderRadius: "8px",
+            marginBottom: "16px",
+            fontSize: "14px",
+            display: "flex",
+            alignItems: "center",
+            gap: "8px"
+          }}
+        >
+          <AlertCircle size={17} style={{ flexShrink: 0 }} />
+          <span>{error}</span>
+        </div>
+      )}
+
       <div className="form-grid">
         <label>
           Task title
@@ -106,18 +144,18 @@ export default function TaskModal({ task, onClose, onSave }) {
       </div>
 
       <div className="modal-actions" style={{ marginTop: "20px" }}>
-        <button type="button" className="secondary-button" onClick={onClose}>
+        <button type="button" className="secondary-button" onClick={onClose} disabled={saving}>
           Cancel
         </button>
         <button
           type="button"
           className="primary-button btn-blue"
-          disabled={!form.title.trim()}
-          onClick={() => onSave(form)}
+          disabled={saving || !form.title.trim()}
+          onClick={handleSubmit}
           style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
         >
           {task ? <Save size={16} /> : <Plus size={17} />}
-          <span>{task ? "Save Changes" : "Assign task"}</span>
+          <span>{saving ? (task ? "Saving..." : "Assigning...") : (task ? "Save Changes" : "Assign task")}</span>
         </button>
       </div>
     </Modal>

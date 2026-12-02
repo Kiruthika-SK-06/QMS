@@ -32,8 +32,7 @@ export default function InternalAudit() {
     submitNoticingSheet,
     shareNCDocs,
     submitAuditeeClosure,
-    finalCloseAudit,
-    pushNotification
+    finalCloseAudit
   } = useApp();
 
   // Active testing role (defaults to logged-in user role: 'qm', 'Head', 'auditor', or 'owner')
@@ -244,6 +243,8 @@ export default function InternalAudit() {
         }
       };
 
+      const created = await scheduleAudit(payload);
+
       setShowScheduleModal(false);
       setScheduleForm({
         date: "",
@@ -257,21 +258,6 @@ export default function InternalAudit() {
 
       setFilterStatus("all");
       setSearchTerm("");
-      const created = await scheduleAudit(payload);
-
-      // Real-time automatic notification to Trust Head only for approval
-      if (pushNotification) {
-        pushNotification(
-          "New Internal Audit Scheduled - Approval Required",
-          `Internal Audit (${created.id}) for ${created.process} scheduled for ${created.scheduledDate}. Please review and approve schedule.`,
-          "Head"
-        );
-        pushNotification(
-          "Internal Audit Scheduled",
-          `Internal Audit (${created.id}) for ${created.process} scheduled and passed to Trust Head for formal approval.`,
-          "qm"
-        );
-      }
 
       showToast(`Audit ${created.id} scheduled! Submitted automatically to Trust Head for formal approval.`);
     } catch (err) {
@@ -286,18 +272,11 @@ export default function InternalAudit() {
     if (!confirmingAudit) return;
     const audit = confirmingAudit;
     const remarks = confirmRemarks;
-    setConfirmingAudit(null);
 
+    setSubmitting(true);
     try {
       await confirmAuditSchedule(audit.id, remarks);
-
-      if (pushNotification) {
-        pushNotification(
-          "Audit Schedule Approved by Trust Head",
-          `Trust Head approved the audit schedule for ${audit.process} (${audit.id}). You can now share the schedule with Course Coordinators, Trust Head, and Internal Auditors.`,
-          "qm"
-        );
-      }
+      setConfirmingAudit(null);
 
       showToast(`Audit ${audit.id} approved! Notification dispatched to QMS Coordinator to distribute schedule.`);
     } catch (err) {
@@ -311,33 +290,11 @@ export default function InternalAudit() {
   const handleShareScheduleSubmit = async () => {
     if (!shareScheduleAudit) return;
     const audit = shareScheduleAudit;
-    setShareScheduleAudit(null);
 
+    setSubmitting(true);
     try {
       await shareAuditSchedule(audit.id);
-
-      if (pushNotification) {
-        pushNotification(
-          "Internal Audit Schedule Announced",
-          `Internal Audit (${audit.id}) for ${audit.process} scheduled for ${audit.scheduledDate}. Auditor: ${audit.internalAuditor?.name}.`,
-          "owner"
-        );
-        pushNotification(
-          "Internal Audit Assignment - Ready for Execution",
-          `Audit schedule for ${audit.process} (${audit.id}) confirmed and dispatched. You can now conduct the audit and submit the Noticing Sheet to QMS Coordinator.`,
-          "auditor"
-        );
-        pushNotification(
-          "Audit Schedule Dispatched",
-          `Schedule for ${audit.process} (${audit.id}) dispatched to all stakeholders.`,
-          "Head"
-        );
-        pushNotification(
-          "Audit Schedule Shared",
-          `Schedule for ${audit.process} (${audit.id}) shared with Course Coordinators, Trust Head, and Internal Auditors.`,
-          "qm"
-        );
-      }
+      setShareScheduleAudit(null);
 
       showToast(`Audit ${audit.id} schedule shared with Course Coordinators, Trust Head, and Internal Auditors! Audit is now active.`);
     } catch (err) {
@@ -368,24 +325,17 @@ export default function InternalAudit() {
       ]
     };
 
-    setNoticingSheetAudit(null);
-    setNoticingSheetData({
-      summary: "",
-      clause: "ISO 9001:2015 Clause 8.5.1",
-      ncDescription: "",
-      targetDate: ""
-    });
-
+    setSubmitting(true);
     try {
       await submitNoticingSheet(audit.id, payload);
 
-      if (pushNotification) {
-        pushNotification(
-          "Noticing Sheet Submitted by Auditor",
-          `Internal Auditor (${currentUser?.name || audit.internalAuditor?.name}) submitted Noticing Sheet for ${audit.process} (${audit.id}). Please review findings and issue NC Document.`,
-          "qm"
-        );
-      }
+      setNoticingSheetAudit(null);
+      setNoticingSheetData({
+        summary: "",
+        clause: "ISO 9001:2015 Clause 8.5.1",
+        ncDescription: "",
+        targetDate: ""
+      });
 
       showToast(`Noticing Sheet submitted and shared with QMS Coordinator only for review!`);
     } catch (err) {
@@ -400,23 +350,11 @@ export default function InternalAudit() {
     if (!ncDocsAudit) return;
     const audit = ncDocsAudit;
     const remarks = ncDocsRemarks;
-    setNcDocsAudit(null);
 
+    setSubmitting(true);
     try {
       await shareNCDocs(audit.id, { remarks });
-
-      if (pushNotification) {
-        pushNotification(
-          "NC Docs Issued - Corrective Action Required",
-          `QMS Coordinator has issued NC Docs for ${audit.process} (${audit.id}). Please review findings, take corrective action, and close the NC.`,
-          "owner"
-        );
-        pushNotification(
-          "NC Docs Distributed to Auditee",
-          `NC Docs for ${audit.process} (${audit.id}) distributed to Auditee.`,
-          "auditor"
-        );
-      }
+      setNcDocsAudit(null);
 
       showToast(`NC Docs shared to Internal Auditor and Auditee (${audit.internalAuditee?.name})!`);
     } catch (err) {
@@ -440,24 +378,12 @@ export default function InternalAudit() {
       closedBy: `${actorName} (${actorRole})`
     };
 
-    setAuditeeCloseAudit(null);
-    setAuditeeClosureData({ rootCause: "", correctiveAction: "", evidenceFileName: "CAPA_Evidence_Signed.pdf" });
-
+    setSubmitting(true);
     try {
       await submitAuditeeClosure(audit.id, payload);
 
-      if (pushNotification) {
-        pushNotification(
-          "Audit Process Closed by Auditee - Final Sign-off Required",
-          `Internal audit process for ${audit.process} (${audit.id}) has been closed with CAPA by Course Coordinator (${actorName}). Passed to QMS Coordinator for final sign-off.`,
-          "qm"
-        );
-        pushNotification(
-          "Internal Audit Process Closed & Passed to QMS",
-          `Internal audit process for ${audit.process} (${audit.id}) closed by Course Coordinator (${actorName}) and passed to QMS Coordinator for sign-off.`,
-          "all"
-        );
-      }
+      setAuditeeCloseAudit(null);
+      setAuditeeClosureData({ rootCause: "", correctiveAction: "", evidenceFileName: "CAPA_Evidence_Signed.pdf" });
 
       showToast(`Audit process closed and passed to QMS Coordinator for final sign-off!`);
     } catch (err) {
@@ -472,18 +398,11 @@ export default function InternalAudit() {
     if (!finalCloseAuditItem) return;
     const audit = finalCloseAuditItem;
     const remarks = finalCloseRemarks;
-    setFinalCloseAuditItem(null);
 
+    setSubmitting(true);
     try {
       await finalCloseAudit(audit.id, remarks);
-
-      if (pushNotification) {
-        pushNotification(
-          "Internal Audit Completed & Officially Closed",
-          `Internal Audit (${audit.id}) for ${audit.process} is 100% complete and closed.`,
-          "all"
-        );
-      }
+      setFinalCloseAuditItem(null);
 
       showToast(`Internal Audit ${audit.id} officially closed! Marked as Closed.`);
     } catch (err) {

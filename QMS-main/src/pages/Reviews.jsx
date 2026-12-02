@@ -53,6 +53,7 @@ export default function Reviews() {
       handleClose();
     } catch (err) {
       console.error("Review decision failed:", err);
+      alert(err.message || "Failed to record review decision");
     } finally {
       setSubmitting(false);
     }

@@ -2,85 +2,63 @@ import mongoose from "mongoose";
 import fs from "fs";
 import path from "path";
 import { Document } from "../models/Document.js";
-import { Notification } from "../models/Notification.js";
 import { broadcastRealtimeEvent } from "../utils/realtime.js";
-import { documentsData } from "../data/documents.js";
-import { saveItem, updateItem, deleteItem, recordActivity } from "../config/storageEngine.js";
+import { recordActivity } from "../config/storageEngine.js";
 import { persistNotification } from "../utils/persistNotification.js";
+import { requireDbConnection } from "../config/db.js";
+import { generateDocumentId, advanceCounterAboveExplicitId, isDuplicateKeyError } from "../utils/idGenerator.js";
+import { resolveTransitionConflict } from "../utils/workflowTransitions.js";
 
-// Helper to log notification
+const VALID_DOCUMENT_STATUSES = [
+  "Draft",
+  "Under Review",
+  "Changes Requested",
+  "Approved",
+  "Rejected",
+  "Current",
+  "Active",
+  "Obsolete"
+];
+
+const DOCUMENT_ALLOWED_FROM = {
+  Draft: ["Changes Requested", "Rejected"],
+  "Under Review": ["Draft", "Changes Requested", "Rejected", "Approved", "Current", "Active"],
+  "Changes Requested": ["Draft", "Under Review"],
+  Approved: ["Draft", "Under Review", "Changes Requested"],
+  Current: ["Draft", "Under Review", "Changes Requested"],
+  Active: ["Draft", "Under Review", "Changes Requested"],
+  Rejected: ["Draft", "Under Review", "Changes Requested"],
+  Obsolete: ["Draft", "Under Review", "Changes Requested", "Approved", "Current", "Active", "Rejected"]
+};
+
 const logNotification = async (entry) => persistNotification(entry);
 
 // GET /api/documents
 export const getAllDocuments = async (req, res) => {
   try {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot fetch documents.")) return;
+
     const { search, type, status, process } = req.query;
-
-    if (mongoose.connection.readyState === 1) {
-      try {
-        const filter = {};
-        if (type && type !== "All") filter.type = { $regex: new RegExp(`^${type}$`, "i") };
-        if (status && status !== "All") filter.status = { $regex: new RegExp(`^${status}$`, "i") };
-        if (process && process !== "All") filter.process = { $regex: new RegExp(`^${process}$`, "i") };
-        if (search) {
-          const q = search.trim();
-          filter.$or = [
-            { name: { $regex: q, $options: "i" } },
-            { title: { $regex: q, $options: "i" } },
-            { id: { $regex: q, $options: "i" } },
-            { process: { $regex: q, $options: "i" } },
-            { owner: { $regex: q, $options: "i" } }
-          ];
-        }
-
-        const documents = await Document.find(filter).sort({ updatedAt: -1 }).lean();
-        if (documents && documents.length > 0) {
-          return res.json({
-            success: true,
-            count: documents.length,
-            documents
-          });
-        }
-      } catch (err) {
-        console.warn("getAllDocuments DB query error, using synchronized dataset:", err.message);
-      }
-    }
-
-    // Dual-mode fallback from persistent documents database
-    let filtered = [...documentsData];
-
-    if (type && type !== "All") {
-      const typeLower = type.toLowerCase();
-      filtered = filtered.filter((d) => d.type && d.type.toLowerCase() === typeLower);
-    }
-
-    if (status && status !== "All") {
-      const statusLower = status.toLowerCase();
-      filtered = filtered.filter((d) => d.status && d.status.toLowerCase() === statusLower);
-    }
-
-    if (process && process !== "All") {
-      const procLower = process.toLowerCase();
-      filtered = filtered.filter((d) => d.process && d.process.toLowerCase() === procLower);
-    }
-
+    const filter = {};
+    if (type && type !== "All") filter.type = { $regex: new RegExp(`^${type}$`, "i") };
+    if (status && status !== "All") filter.status = { $regex: new RegExp(`^${status}$`, "i") };
+    if (process && process !== "All") filter.process = { $regex: new RegExp(`^${process}$`, "i") };
     if (search) {
-      const q = search.trim().toLowerCase();
-      filtered = filtered.filter((d) => {
-        return (
-          (d.name && d.name.toLowerCase().includes(q)) ||
-          (d.title && d.title.toLowerCase().includes(q)) ||
-          (d.id && d.id.toLowerCase().includes(q)) ||
-          (d.process && d.process.toLowerCase().includes(q)) ||
-          (d.owner && d.owner.toLowerCase().includes(q))
-        );
-      });
+      const q = search.trim();
+      filter.$or = [
+        { name: { $regex: q, $options: "i" } },
+        { title: { $regex: q, $options: "i" } },
+        { id: { $regex: q, $options: "i" } },
+        { process: { $regex: q, $options: "i" } },
+        { owner: { $regex: q, $options: "i" } }
+      ];
     }
 
+    const documents = await Document.find(filter).sort({ updatedAt: -1 }).lean();
     res.json({
       success: true,
-      count: filtered.length,
-      documents: filtered
+      count: documents.length,
+      documents
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -90,14 +68,9 @@ export const getAllDocuments = async (req, res) => {
 // GET /api/documents/:id
 export const getDocumentById = async (req, res) => {
   try {
-    if (mongoose.connection.readyState === 1) {
-      try {
-        const doc = await Document.findOne({ id: req.params.id }).lean();
-        if (doc) return res.json({ success: true, document: doc });
-      } catch (err) {}
-    }
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot fetch document.")) return;
 
-    const doc = documentsData.find((d) => d.id === req.params.id);
+    const doc = await Document.findOne({ id: req.params.id }).lean();
     if (!doc) {
       return res.status(404).json({ success: false, message: "Document not found in database" });
     }
@@ -111,14 +84,27 @@ export const getDocumentById = async (req, res) => {
 // POST /api/documents (Create controlled document in database & log activity)
 export const createDocument = async (req, res) => {
   try {
-    const { name, title, type, process, description, content, owner } = req.body;
+    const { id: requestedId, name, title, type, process, description, content, owner } = req.body;
     const docName = (name || title || "").trim();
 
     if (!docName || !process) {
       return res.status(400).json({
         success: false,
-        message: "Document title/name and associated process are required"
+        message: "Document name/title and process are required"
       });
+    }
+
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot create document.")) return;
+
+    const explicitId = typeof requestedId === "string" ? requestedId.trim() : "";
+    if (explicitId) {
+      const existsInDb = await Document.exists({ id: explicitId });
+      if (existsInDb) {
+        return res.status(409).json({
+          success: false,
+          message: `Document with ID '${explicitId}' already exists.`
+        });
+      }
     }
 
     const authorName = req.user?.name || owner || "Course Coordinator";
@@ -128,22 +114,21 @@ export const createDocument = async (req, res) => {
       year: "numeric"
     });
 
-    const docId = `DOC-${String(documentsData.length + 1).padStart(3, "0")}`;
+    const docId = explicitId || (await generateDocumentId());
 
     const newDocData = {
       id: docId,
       name: docName,
       title: docName,
-      type: type || "Procedures",
       process,
-      owner: authorName,
+      type: type || "Procedure",
       version: "1.0",
       currentVersion: "1.0",
+      status: "Under Review",
+      owner: authorName,
       updated: dateStr,
       updatedBy: authorName,
-      status: "Under Review",
-      submittedBy: authorName,
-      description: description || "",
+      description: description || "Controlled QMS quality management record.",
       content: content || "",
       versions: [
         {
@@ -152,54 +137,73 @@ export const createDocument = async (req, res) => {
           author: authorName,
           uploadedBy: authorName,
           status: "Current",
-          notes: "Initial controlled version uploaded"
+          notes: "Initial controlled release"
         }
       ]
     };
 
-    // Stored in database & persistent file store
-    await saveItem("documents", newDocData, Document);
+    const createdDoc = await Document.create(newDocData);
+    if (explicitId) {
+      await advanceCounterAboveExplicitId("DOC", explicitId, Document, { regex: /^DOC-(\d+)$/ });
+    }
+    const createdObj = createdDoc.toObject();
 
-    // Stored in Activity / Audit Trail in database
     await recordActivity({
       title: "Document Control",
-      text: `New document '${docName}' (${docId}) submitted for review by ${authorName}`,
-      detail: `Type: ${type || "Procedures"} | Process: ${process} | Initial version: v1.0`,
+      text: `Document '${docName}' (${docId}) created under process '${process}' by ${authorName}`,
+      detail: `Version 1.0 initialized. Type: ${type || "Procedure"}`,
       actor: authorName,
       role: req.user?.role || "owner",
       tone: "blue"
     });
 
     await logNotification({
-      title: `Document Submitted: ${docName}`,
-      text: `Version 1.0 submitted for review in process '${process}'`,
+      title: `New Document Created: ${docName}`,
+      text: `${authorName} created document '${docName}' (${docId}) for ${process}.`,
       targetRole: "qm"
     });
 
-    broadcastRealtimeEvent("DOCUMENT_CREATED", { action: "CREATED", document: newDocData });
+    broadcastRealtimeEvent("DOCUMENT_CREATED", { action: "CREATED", document: createdObj });
 
     res.status(201).json({
       success: true,
       message: "Document created and stored in database successfully",
-      document: newDocData
+      document: createdObj
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    if (isDuplicateKeyError(error)) {
+      return res.status(409).json({ success: false, message: "Document ID already exists." });
+    }
+    const code = error.statusCode || (error.name === "ValidationError" ? 400 : 500);
+    res.status(code).json({ success: false, message: error.message });
   }
 };
 
-// POST /api/documents/upload (Upload actual file using Multer, store in database & log activity)
+// POST /api/documents/upload (Upload controlled document with actual file)
 export const uploadDocument = async (req, res) => {
   try {
     const file = req.file;
-    const { name, title, type, process, description, owner } = req.body;
+    const { id: requestedId, name, title, type, process, description, owner } = req.body;
     const docName = (name || title || (file ? file.originalname.replace(/\.[^/.]+$/, "") : "")).trim();
 
     if (!docName || !process) {
       return res.status(400).json({
         success: false,
-        message: "Document name and process are required."
+        message: "Document name/title and process are required"
       });
+    }
+
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot upload document.")) return;
+
+    const explicitId = typeof requestedId === "string" ? requestedId.trim() : "";
+    if (explicitId) {
+      const existsInDb = await Document.exists({ id: explicitId });
+      if (existsInDb) {
+        return res.status(409).json({
+          success: false,
+          message: `Document with ID '${explicitId}' already exists.`
+        });
+      }
     }
 
     const authorName = req.user?.name || owner || "Course Coordinator";
@@ -209,7 +213,7 @@ export const uploadDocument = async (req, res) => {
       year: "numeric"
     });
 
-    const docId = `DOC-${String(documentsData.length + 1).padStart(3, "0")}`;
+    const docId = explicitId || (await generateDocumentId());
     const fileUrl = file ? `/uploads/${file.filename}` : "";
     const fileSizeStr = file ? `${(file.size / 1024).toFixed(1)} KB` : "0 KB";
 
@@ -217,16 +221,15 @@ export const uploadDocument = async (req, res) => {
       id: docId,
       name: docName,
       title: docName,
-      type: type || "Procedures",
       process,
-      owner: authorName,
+      type: type || "Procedure",
       version: "1.0",
       currentVersion: "1.0",
+      status: "Under Review",
+      owner: authorName,
       updated: dateStr,
       updatedBy: authorName,
-      status: "Under Review",
-      submittedBy: authorName,
-      description: description || "",
+      description: description || (file ? `Uploaded controlled file: ${file.originalname}` : "Controlled QMS document."),
       fileUrl,
       fileName: file ? file.filename : "",
       originalName: file ? file.originalname : "",
@@ -240,7 +243,7 @@ export const uploadDocument = async (req, res) => {
           author: authorName,
           uploadedBy: authorName,
           status: "Current",
-          notes: file ? `Uploaded file: ${file.originalname}` : "Initial controlled version",
+          notes: file ? `Uploaded file ${file.originalname}` : "Initial controlled release",
           fileUrl,
           fileName: file ? file.filename : "",
           fileSize: fileSizeStr
@@ -248,42 +251,50 @@ export const uploadDocument = async (req, res) => {
       ]
     };
 
-    // Stored in database & persistent file store
-    await saveItem("documents", newDocData, Document);
+    const createdDoc = await Document.create(newDocData);
+    if (explicitId) {
+      await advanceCounterAboveExplicitId("DOC", explicitId, Document, { regex: /^DOC-(\d+)$/ });
+    }
+    const createdObj = createdDoc.toObject();
 
-    // Stored in Activity / Audit Trail in database
     await recordActivity({
       title: "Document Control",
-      text: `File '${file ? file.originalname : docName}' uploaded for document '${docName}' (${docId}) by ${authorName}`,
-      detail: `File size: ${fileSizeStr} | Process: ${process} | Stored at: ${fileUrl || "Database"}`,
+      text: `Controlled file '${docName}' (${docId}) uploaded by ${authorName}`,
+      detail: `File: ${file ? file.originalname : "Digital metadata"} | Size: ${fileSizeStr}`,
       actor: authorName,
       role: req.user?.role || "owner",
       tone: "blue"
     });
 
     await logNotification({
-      title: `Document Uploaded: ${docName}`,
-      text: `Uploaded file '${file ? file.originalname : docName}' by ${authorName}`,
+      title: `Controlled File Uploaded: ${docName}`,
+      text: `${authorName} uploaded '${file ? file.originalname : docName}' for ${process}.`,
       targetRole: "all"
     });
 
-    broadcastRealtimeEvent("DOCUMENT_CREATED", { action: "UPLOADED", document: newDocData });
+    broadcastRealtimeEvent("DOCUMENT_CREATED", { action: "UPLOADED", document: createdObj });
 
     return res.status(201).json({
       success: true,
       message: "Document and file uploaded and stored in database successfully",
-      document: newDocData
+      document: createdObj
     });
   } catch (error) {
     console.error("uploadDocument error:", error);
-    return res.status(500).json({ success: false, message: error.message });
+    if (isDuplicateKeyError(error)) {
+      return res.status(409).json({ success: false, message: "Document ID already exists." });
+    }
+    const code = error.statusCode || (error.name === "ValidationError" ? 400 : 500);
+    return res.status(code).json({ success: false, message: error.message });
   }
 };
 
 // POST /api/documents/:id/versions (Create new version in database)
 export const createNewVersion = async (req, res) => {
   try {
-    const { notes } = req.body;
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot create document version.")) return;
+
+    const { notes } = req.body || {};
     const authorName = req.user?.name || "Course Coordinator";
     const dateStr = new Date().toLocaleDateString("en-GB", {
       day: "2-digit",
@@ -291,15 +302,23 @@ export const createNewVersion = async (req, res) => {
       year: "numeric"
     });
 
-    const memDoc = documentsData.find((d) => d.id === req.params.id);
-    if (!memDoc) {
+    const existingDoc = await Document.findOne({ id: req.params.id }).lean();
+    if (!existingDoc) {
       return res.status(404).json({ success: false, message: "Document not found in database" });
     }
 
-    const currentVerNum = parseFloat(memDoc.version || "1.0");
+    if (existingDoc.status === "Obsolete") {
+      return res.status(409).json({
+        success: false,
+        message: "Cannot create a new version of an Obsolete document.",
+        currentStatus: existingDoc.status
+      });
+    }
+
+    const currentVerNum = parseFloat(existingDoc.version || "1.0");
     const nextVer = (currentVerNum + 1.0).toFixed(1);
 
-    const updatedVersions = (memDoc.versions || []).map((v) => ({
+    const updatedVersions = (existingDoc.versions || []).map((v) => ({
       ...v,
       status: "Archived"
     }));
@@ -322,23 +341,40 @@ export const createNewVersion = async (req, res) => {
       versions: updatedVersions
     };
 
-    await updateItem("documents", "id", memDoc.id, updates, Document);
+    const updatedDoc = await Document.findOneAndUpdate(
+      {
+        id: existingDoc.id,
+        version: existingDoc.version,
+        status: { $ne: "Obsolete" }
+      },
+      { $set: updates },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updatedDoc) {
+      return resolveTransitionConflict(
+        res,
+        Document,
+        req.params.id,
+        "Document",
+        (cur) =>
+          `Document version conflict: current version is already v${cur.version} (${cur.status}). Please refresh before creating a new version.`
+      );
+    }
 
-    // Stored in Activity / Audit Trail in database
     await recordActivity({
       title: "Document Control",
-      text: `New version v${nextVer} created for document '${memDoc.name}' (${memDoc.id}) by ${authorName}`,
+      text: `New version v${nextVer} created for document '${updatedDoc.name}' (${updatedDoc.id}) by ${authorName}`,
       detail: `Revision notes: ${notes || "New controlled version"}`,
       actor: authorName,
       tone: "blue"
     });
 
-    broadcastRealtimeEvent("DOCUMENT_UPDATED", { action: "VERSION_CREATED", document: memDoc });
+    broadcastRealtimeEvent("DOCUMENT_UPDATED", { action: "VERSION_CREATED", document: updatedDoc });
 
     res.json({
       success: true,
       message: `Version v${nextVer} created and stored in database successfully`,
-      document: memDoc
+      document: updatedDoc
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -348,8 +384,10 @@ export const createNewVersion = async (req, res) => {
 // POST /api/documents/:id/versions/upload (Upload new version file)
 export const uploadDocumentVersion = async (req, res) => {
   try {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot upload document version.")) return;
+
     const file = req.file;
-    const { notes } = req.body;
+    const { notes } = req.body || {};
     const authorName = req.user?.name || "Course Coordinator";
     const dateStr = new Date().toLocaleDateString("en-GB", {
       day: "2-digit",
@@ -357,18 +395,26 @@ export const uploadDocumentVersion = async (req, res) => {
       year: "numeric"
     });
 
-    const memDoc = documentsData.find((d) => d.id === req.params.id);
-    if (!memDoc) {
+    const existingDoc = await Document.findOne({ id: req.params.id }).lean();
+    if (!existingDoc) {
       return res.status(404).json({ success: false, message: "Document not found in database" });
     }
 
-    const currentVerNum = parseFloat(memDoc.version || "1.0");
+    if (existingDoc.status === "Obsolete") {
+      return res.status(409).json({
+        success: false,
+        message: "Cannot upload a new version of an Obsolete document.",
+        currentStatus: existingDoc.status
+      });
+    }
+
+    const currentVerNum = parseFloat(existingDoc.version || "1.0");
     const nextVer = (currentVerNum + 1.0).toFixed(1);
 
-    const fileUrl = file ? `/uploads/${file.filename}` : memDoc.fileUrl;
-    const fileSizeStr = file ? `${(file.size / 1024).toFixed(1)} KB` : memDoc.fileSize;
+    const fileUrl = file ? `/uploads/${file.filename}` : existingDoc.fileUrl;
+    const fileSizeStr = file ? `${(file.size / 1024).toFixed(1)} KB` : existingDoc.fileSize;
 
-    const updatedVersions = (memDoc.versions || []).map((v) => ({
+    const updatedVersions = (existingDoc.versions || []).map((v) => ({
       ...v,
       status: "Archived"
     }));
@@ -403,23 +449,40 @@ export const uploadDocumentVersion = async (req, res) => {
       updates.storagePath = file.path;
     }
 
-    await updateItem("documents", "id", memDoc.id, updates, Document);
+    const updatedDoc = await Document.findOneAndUpdate(
+      {
+        id: existingDoc.id,
+        version: existingDoc.version,
+        status: { $ne: "Obsolete" }
+      },
+      { $set: updates },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updatedDoc) {
+      return resolveTransitionConflict(
+        res,
+        Document,
+        req.params.id,
+        "Document",
+        (cur) =>
+          `Document version conflict: current version is already v${cur.version} (${cur.status}). Please refresh before uploading a new version.`
+      );
+    }
 
-    // Stored in Activity / Audit Trail in database
     await recordActivity({
       title: "Document Control",
-      text: `New version file v${nextVer} uploaded for document '${memDoc.name}' (${memDoc.id}) by ${authorName}`,
+      text: `New version file v${nextVer} uploaded for document '${updatedDoc.name}' (${updatedDoc.id}) by ${authorName}`,
       detail: `File: ${file ? file.originalname : "Digital version"} | File size: ${fileSizeStr}`,
       actor: authorName,
       tone: "blue"
     });
 
-    broadcastRealtimeEvent("DOCUMENT_UPDATED", { action: "VERSION_UPLOADED", document: memDoc });
+    broadcastRealtimeEvent("DOCUMENT_UPDATED", { action: "VERSION_UPLOADED", document: updatedDoc });
 
     return res.json({
       success: true,
       message: `Version v${nextVer} uploaded and stored in database successfully`,
-      document: memDoc
+      document: updatedDoc
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -429,18 +492,30 @@ export const uploadDocumentVersion = async (req, res) => {
 // PATCH /api/documents/:id/status (Review approval, changes requested, rejection)
 export const updateDocumentStatus = async (req, res) => {
   try {
-    const { status, comments } = req.body;
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot update document status.")) return;
+
+    const { status, comments, expectedStatus } = req.body;
+    if (!status || !VALID_DOCUMENT_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid document status '${status}'. Allowed: ${VALID_DOCUMENT_STATUSES.join(", ")}`
+      });
+    }
+
+    const allowedFrom = DOCUMENT_ALLOWED_FROM[status] || [];
+    if (expectedStatus && !allowedFrom.includes(expectedStatus)) {
+      return res.status(409).json({
+        success: false,
+        message: `Invalid document status transition from '${expectedStatus}' to '${status}'.`
+      });
+    }
+
     const reviewerName = req.user?.name || "QM Group";
     const dateStr = new Date().toLocaleDateString("en-GB", {
       day: "2-digit",
       month: "short",
       year: "numeric"
     });
-
-    const memDoc = documentsData.find((d) => d.id === req.params.id);
-    if (!memDoc) {
-      return res.status(404).json({ success: false, message: "Document not found in database" });
-    }
 
     const updates = {
       status,
@@ -449,12 +524,33 @@ export const updateDocumentStatus = async (req, res) => {
     };
     if (comments) updates.reviewComments = comments;
 
-    await updateItem("documents", "id", memDoc.id, updates, Document);
+    const filter = {
+      id: req.params.id,
+      status: expectedStatus ? expectedStatus : { $in: allowedFrom }
+    };
 
-    // Stored in Activity / Audit Trail in database
+    const updatedDoc = await Document.findOneAndUpdate(
+      filter,
+      { $set: updates },
+      { returnDocument: "after" }
+    ).lean();
+
+    if (!updatedDoc) {
+      return resolveTransitionConflict(
+        res,
+        Document,
+        req.params.id,
+        "Document",
+        (cur) =>
+          cur.status === status
+            ? `Document is already marked as '${status}'. Duplicate status transition rejected.`
+            : `Cannot transition document status from '${cur.status}' to '${status}'.`
+      );
+    }
+
     await recordActivity({
       title: "Document Control",
-      text: `Document '${memDoc.name}' (${memDoc.id}) marked as '${status}' by ${reviewerName}`,
+      text: `Document '${updatedDoc.name}' (${updatedDoc.id}) marked as '${status}' by ${reviewerName}`,
       detail: comments ? `Reviewer Comments: ${comments}` : `Document status moved to ${status}`,
       actor: reviewerName,
       role: req.user?.role || "qm",
@@ -462,17 +558,17 @@ export const updateDocumentStatus = async (req, res) => {
     });
 
     await logNotification({
-      title: `Document ${status}: ${memDoc.name}`,
+      title: `Document ${status}: ${updatedDoc.name}`,
       text: comments ? `${comments}` : `Document status updated to ${status} by ${reviewerName}.`,
       targetRole: "all"
     });
 
-    broadcastRealtimeEvent("DOCUMENT_UPDATED", { action: "STATUS_UPDATED", document: memDoc });
+    broadcastRealtimeEvent("DOCUMENT_UPDATED", { action: "STATUS_UPDATED", document: updatedDoc });
 
     res.json({
       success: true,
       message: `Document status updated to ${status} in database successfully`,
-      document: memDoc
+      document: updatedDoc
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -482,17 +578,9 @@ export const updateDocumentStatus = async (req, res) => {
 // GET /api/documents/:id/download (Download actual file from disk or certificate extract)
 export const downloadDocument = async (req, res) => {
   try {
-    let doc = null;
-    if (mongoose.connection.readyState === 1) {
-      try {
-        doc = await Document.findOne({ id: req.params.id }).lean();
-      } catch (err) {}
-    }
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot download document.")) return;
 
-    if (!doc) {
-      doc = documentsData.find((d) => d.id === req.params.id);
-    }
-
+    const doc = await Document.findOne({ id: req.params.id }).lean();
     if (!doc) {
       return res.status(404).json({ success: false, message: "Document not found in database" });
     }
@@ -539,18 +627,22 @@ Quality Assurance & Compliance Division - C-DAC
 // PUT or PATCH /api/documents/:id (Edit document metadata in database)
 export const updateDocument = async (req, res) => {
   try {
-    const { name, process, type, description, content, status } = req.body;
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot update document.")) return;
+
+    const { name, process, type, description, content, status } = req.body || {};
+    if (status !== undefined && !VALID_DOCUMENT_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid document status '${status}'. Allowed: ${VALID_DOCUMENT_STATUSES.join(", ")}`
+      });
+    }
+
     const editorName = req.user?.name || "QM Group";
     const dateStr = new Date().toLocaleDateString("en-GB", {
       day: "2-digit",
       month: "short",
       year: "numeric"
     });
-
-    const memDoc = documentsData.find((d) => d.id === req.params.id);
-    if (!memDoc) {
-      return res.status(404).json({ success: false, message: "Document not found in database" });
-    }
 
     const updates = {
       updated: dateStr,
@@ -566,23 +658,41 @@ export const updateDocument = async (req, res) => {
     if (content !== undefined) updates.content = content;
     if (status !== undefined) updates.status = status;
 
-    await updateItem("documents", "id", memDoc.id, updates, Document);
+    const filter = { id: req.params.id };
+    if (status !== undefined) {
+      filter.status = { $in: [status, ...(DOCUMENT_ALLOWED_FROM[status] || [])] };
+    }
 
-    // Stored in Activity / Audit Trail in database
+    const updatedDoc = await Document.findOneAndUpdate(
+      filter,
+      { $set: updates },
+      { returnDocument: "after" }
+    ).lean();
+
+    if (!updatedDoc) {
+      return resolveTransitionConflict(
+        res,
+        Document,
+        req.params.id,
+        "Document",
+        (cur) => `Cannot transition document status from '${cur.status}' to '${status}'.`
+      );
+    }
+
     await recordActivity({
       title: "Document Control",
-      text: `Document '${memDoc.name}' (${memDoc.id}) updated by ${editorName}`,
+      text: `Document '${updatedDoc.name}' (${updatedDoc.id}) updated by ${editorName}`,
       detail: `Modified fields: ${Object.keys(updates).join(", ")}`,
       actor: editorName,
       tone: "blue"
     });
 
-    broadcastRealtimeEvent("DOCUMENT_UPDATED", { action: "UPDATED", document: memDoc });
+    broadcastRealtimeEvent("DOCUMENT_UPDATED", { action: "UPDATED", document: updatedDoc });
 
     res.json({
       success: true,
       message: "Document updated in database successfully",
-      document: memDoc
+      document: updatedDoc
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -592,22 +702,21 @@ export const updateDocument = async (req, res) => {
 // DELETE /api/documents/:id
 export const deleteDocument = async (req, res) => {
   try {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot delete document.")) return;
+
     const userName = req.user?.name || "Admin";
-    const memDoc = documentsData.find((d) => d.id === req.params.id);
-    if (!memDoc) {
+    const deletedDoc = await Document.findOneAndDelete({ id: req.params.id }).lean();
+    if (!deletedDoc) {
       return res.status(404).json({ success: false, message: "Document not found in database" });
     }
 
-    if (memDoc.storagePath && fs.existsSync(memDoc.storagePath)) {
-      try { fs.unlinkSync(memDoc.storagePath); } catch (e) {}
+    if (deletedDoc.storagePath && fs.existsSync(deletedDoc.storagePath)) {
+      try { fs.unlinkSync(deletedDoc.storagePath); } catch (e) {}
     }
 
-    await deleteItem("documents", "id", memDoc.id, Document);
-
-    // Stored in Activity / Audit Trail in database
     await recordActivity({
       title: "Document Control",
-      text: `Document '${memDoc.name}' (${memDoc.id}) deleted by ${userName}`,
+      text: `Document '${deletedDoc.name}' (${deletedDoc.id}) deleted by ${userName}`,
       actor: userName,
       tone: "red"
     });
@@ -617,7 +726,7 @@ export const deleteDocument = async (req, res) => {
     res.json({
       success: true,
       message: "Document deleted from database successfully",
-      document: memDoc
+      document: deletedDoc
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

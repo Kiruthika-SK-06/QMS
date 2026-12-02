@@ -193,6 +193,8 @@ export default function DocumentTable({ items = [], review = false, onEdit, onDe
                   await updateDocumentStatus(reviewingDoc.id, "Changes Requested", reviewComments);
                   setReviewingDoc(null);
                   setReviewComments("");
+                } catch (err) {
+                  alert(err.message || "Failed to request changes");
                 } finally {
                   setSubmittingReview(false);
                 }
@@ -211,6 +213,8 @@ export default function DocumentTable({ items = [], review = false, onEdit, onDe
                   await updateDocumentStatus(reviewingDoc.id, "Approved", reviewComments || "Document reviewed and approved.");
                   setReviewingDoc(null);
                   setReviewComments("");
+                } catch (err) {
+                  alert(err.message || "Failed to approve document");
                 } finally {
                   setSubmittingReview(false);
                 }

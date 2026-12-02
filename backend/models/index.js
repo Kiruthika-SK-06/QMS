@@ -10,3 +10,4 @@ export { Employee } from "./Employee.js";
 export { Activity } from "./Activity.js";
 export { Otp } from "./Otp.js";
 export { AuthAudit } from "./AuthAudit.js";
+export { Counter } from "./Counter.js";

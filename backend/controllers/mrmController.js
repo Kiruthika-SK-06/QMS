@@ -1,86 +1,28 @@
-import fs from "fs";
-import path from "path";
-import os from "os";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import { MRM } from "../models/MRM.js";
-import { Notification } from "../models/Notification.js";
-import { Activity } from "../models/Activity.js";
 import { User } from "../models/User.js";
 import { broadcastRealtimeEvent } from "../utils/realtime.js";
 import { persistNotification } from "../utils/persistNotification.js";
+import { recordActivity } from "../config/storageEngine.js";
+import { normalizeUserCreatedRecord } from "../utils/schemaHelpers.js";
+import { requireDbConnection } from "../config/db.js";
+import {
+  generateMRMId,
+  advanceCounterAboveExplicitId,
+  isDuplicateKeyError
+} from "../utils/idGenerator.js";
 import { getJwtSecret } from "../config/jwt.js";
+import { resolveTransitionConflict } from "../utils/workflowTransitions.js";
 
-const mrmData = [];
-const activitiesData = [];
-
-const TMP_MRM_STORE = path.join(os.tmpdir(), "qms_mrm_store.json");
-
-const loadMRMFromDisk = async () => {
-  if (mongoose.connection.readyState === 1) {
-    try {
-      const dbMrms = await MRM.find({}).lean();
-      mrmData.length = 0;
-      if (dbMrms && dbMrms.length > 0) {
-        mrmData.push(...dbMrms);
-      }
-      return;
-    } catch { }
-  }
-
-  try {
-    if (fs.existsSync(TMP_MRM_STORE)) {
-      const content = fs.readFileSync(TMP_MRM_STORE, "utf-8");
-      const parsed = JSON.parse(content);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const map = new Map();
-        parsed.forEach((m) => m && m.id && map.set(m.id, m));
-        mrmData.forEach((m) => m && m.id && !map.has(m.id) && map.set(m.id, m));
-        const merged = Array.from(map.values());
-        mrmData.length = 0;
-        mrmData.push(...merged);
-      }
-    }
-  } catch { }
-};
-
-const saveMRMToDisk = async (targetMRM = null) => {
-  try {
-    fs.writeFileSync(TMP_MRM_STORE, JSON.stringify(mrmData), "utf-8");
-  } catch { }
-
-  if (mongoose.connection.readyState === 1) {
-    try {
-      if (targetMRM && targetMRM.id) {
-        const { _id, ...cleanMRM } = targetMRM;
-        await MRM.findOneAndUpdate({ id: targetMRM.id }, cleanMRM, { upsert: true, returnDocument: "after" });
-      } else {
-        for (const item of mrmData) {
-          if (item && item.id) {
-            const { _id, ...cleanItem } = item;
-            await MRM.findOneAndUpdate({ id: item.id }, cleanItem, { upsert: true, returnDocument: "after" });
-          }
-        }
-      }
-    } catch (err) {
-      console.warn("MRM MongoDB persistence error:", err.message);
-    }
-  }
-};
-
-loadMRMFromDisk();
-
-// Helper to notify all real-time listeners
 const notifyMRMChange = (action, mrm) => {
   try {
-    saveMRMToDisk(mrm);
     broadcastRealtimeEvent("MRM_UPDATED", { action, mrm });
   } catch (err) {
     console.error("Real-time MRM broadcast error:", err);
   }
 };
 
-// Helper to format timestamps
 const formatNow = () =>
   new Date().toLocaleString("en-GB", {
     day: "2-digit",
@@ -90,56 +32,70 @@ const formatNow = () =>
     minute: "2-digit"
   });
 
-// Reliable lookup: checks memory cache first, falls back directly to MongoDB
+// Authoritative lookup strictly from MongoDB
 export const findMRM = async (id) => {
-  let mrm = mrmData.find((m) => m && m.id === id);
-  if (!mrm && mongoose.connection.readyState === 1) {
-    try {
-      const doc = await MRM.findOne({ id }).lean();
-      if (doc) {
-        mrmData.push(doc);
-        mrm = doc;
-      }
-    } catch { }
-  }
-  return mrm;
+  if (mongoose.connection.readyState !== 1) return null;
+  const doc = await MRM.findOne({ id }).lean();
+  return doc ? normalizeUserCreatedRecord(doc) : null;
 };
 
-// GET /api/mrm - List all MRM meetings (Role-filtered)
-// POST /api/mrm/sync - Client-driven sync to ensure cross-tab & multi-role persistence
-export const syncMRMs = (req, res) => {
-  try {
-    const { mrms } = req.body;
-    if (Array.isArray(mrms) && mrms.length > 0) {
-      loadMRMFromDisk();
-      const map = new Map();
-      mrmData.forEach((m) => m && m.id && map.set(m.id, m));
-      mrms.forEach((clientMrm) => {
-        if (!clientMrm || !clientMrm.id) return;
-        const existing = map.get(clientMrm.id);
-        if (!existing) {
-          map.set(clientMrm.id, clientMrm);
-        } else {
-          const clientStage = Number(clientMrm.stage) || 1;
-          const existingStage = Number(existing.stage) || 1;
-          if (clientStage >= existingStage) {
-            map.set(clientMrm.id, { ...existing, ...clientMrm });
-          }
-        }
-      });
-      mrmData.length = 0;
-      mrmData.push(...Array.from(map.values()));
-      saveMRMToDisk();
+const sortMRMsList = (list) => {
+  const dummyIds = new Set(["MRM-2026-001", "MRM-2026-002", "MRM-2026-003", "MRM-2026-004"]);
+  const getMRMTime = (m) => {
+    if (!m) return 0;
+    if (typeof m.createdAt === "number" && !isNaN(m.createdAt)) return m.createdAt;
+    if (m.createdAt) {
+      const t = new Date(m.createdAt).getTime();
+      if (!isNaN(t)) return t;
     }
-    res.json({ success: true, count: mrmData.length, data: mrmData });
+    if (m.scheduledDate) {
+      const t = new Date(m.scheduledDate).getTime();
+      if (!isNaN(t)) return t;
+    }
+    return 0;
+  };
+
+  return [...list].sort((a, b) => {
+    const aIsNew = a.isUserCreated === true || a.isNew === true || (!dummyIds.has(a.id) && !a.id?.endsWith("-001") && !a.id?.endsWith("-002") && !a.id?.endsWith("-003") && !a.id?.endsWith("-004"));
+    const bIsNew = b.isUserCreated === true || b.isNew === true || (!dummyIds.has(b.id) && !b.id?.endsWith("-001") && !b.id?.endsWith("-002") && !b.id?.endsWith("-003") && !b.id?.endsWith("-004"));
+    if (aIsNew && !bIsNew) return -1;
+    if (!aIsNew && bIsNew) return 1;
+
+    const aTime = getMRMTime(a);
+    const bTime = getMRMTime(b);
+    if (bTime !== aTime) return bTime - aTime;
+    return (b.id || "").localeCompare(a.id || "");
+  });
+};
+
+// POST /api/mrm/sync - Non-destructive compatibility endpoint (MongoDB remains authoritative)
+export const syncMRMs = async (req, res) => {
+  try {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot synchronize MRMs.")) return;
+
+    const dbMrms = await MRM.find({}).lean();
+    const sorted = sortMRMsList(dbMrms.map(normalizeUserCreatedRecord));
+    res.json({ success: true, count: sorted.length, data: sorted });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
-export const getAllMRMs = (req, res) => {
+const isMrmNotificationOrMomPublished = (m) =>
+  Boolean(
+    m?.emailNotification?.sent ||
+    m?.sharedWithAll ||
+    m?.momFile ||
+    m?.mom ||
+    ["Notification Sent", "Shared", "MoM Uploaded", "Completed"].includes(m?.status) ||
+    (m?.stage && m.stage >= 4 && m.status !== "Approved" && m.status !== "Approved by Trust Head")
+  );
+
+// GET /api/mrm - List all MRM meetings (Role-filtered, strictly from MongoDB)
+export const getAllMRMs = async (req, res) => {
   try {
-    loadMRMFromDisk();
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot fetch MRMs.")) return;
+
     const { status, stage } = req.query;
     let userRole = req.user?.role;
 
@@ -152,84 +108,37 @@ export const getAllMRMs = (req, res) => {
     }
     userRole = (userRole || "").toLowerCase();
 
-    let list = [...mrmData];
+    const dbMrms = await MRM.find({}).lean();
+    let list = dbMrms.map(normalizeUserCreatedRecord);
 
-    // Course Coordinator rule: only notified or MoM published meetings
-    if (userRole === "owner") {
-      list = list.filter(
-        (m) =>
-          m.emailNotification?.sent ||
-          m.status === "Notification Sent" ||
-          m.status === "Shared" ||
-          m.sharedWithAll ||
-          m.momFile ||
-          m.status === "MoM Uploaded" ||
-          (m.stage && m.stage >= 4)
-      );
-    } else if (userRole === "auditor") {
-      // Internal Auditor rule: only notified via email or MoM published meetings
-      list = list.filter(
-        (m) =>
-          m.emailNotification?.sent ||
-          m.status === "Notification Sent" ||
-          m.status === "Shared" ||
-          m.sharedWithAll ||
-          m.momFile ||
-          m.status === "MoM Uploaded" ||
-          m.status === "Completed" ||
-          (m.stage && m.stage >= 4)
-      );
+    if (userRole === "owner" || userRole === "auditor") {
+      list = list.filter(isMrmNotificationOrMomPublished);
     }
 
     if (status) {
-      list = list.filter((m) => m.status.toLowerCase() === status.toLowerCase());
+      list = list.filter((m) => (m.status || "").toLowerCase() === status.toLowerCase());
     }
-
     if (stage) {
       list = list.filter((m) => String(m.stage) === String(stage));
     }
 
-    const dummyIds = new Set(["MRM-2026-001", "MRM-2026-002", "MRM-2026-003", "MRM-2026-004"]);
-    const getMRMTime = (m) => {
-      if (!m) return 0;
-      if (typeof m.createdAt === "number" && !isNaN(m.createdAt)) return m.createdAt;
-      if (m.createdAt) {
-        const t = new Date(m.createdAt).getTime();
-        if (!isNaN(t)) return t;
-      }
-      if (m.scheduledDate) {
-        const t = new Date(m.scheduledDate).getTime();
-        if (!isNaN(t)) return t;
-      }
-      return 0;
-    };
-
-    list.sort((a, b) => {
-      const aIsNew = a.isNew === true || (!dummyIds.has(a.id) && !a.id?.endsWith("-001") && !a.id?.endsWith("-002") && !a.id?.endsWith("-003") && !a.id?.endsWith("-004"));
-      const bIsNew = b.isNew === true || (!dummyIds.has(b.id) && !b.id?.endsWith("-001") && !b.id?.endsWith("-002") && !b.id?.endsWith("-003") && !b.id?.endsWith("-004"));
-      if (aIsNew && !bIsNew) return -1;
-      if (!aIsNew && bIsNew) return 1;
-
-      const aTime = getMRMTime(a);
-      const bTime = getMRMTime(b);
-      if (bTime !== aTime) return bTime - aTime;
-      return (b.id || "").localeCompare(a.id || "");
-    });
-
+    const sorted = sortMRMsList(list);
     res.json({
       success: true,
-      count: list.length,
-      data: list
+      count: sorted.length,
+      data: sorted
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
-// GET /api/mrm/:id - Get single MRM
-export const getMRMById = (req, res) => {
+// GET /api/mrm/:id - Get single MRM strictly from MongoDB
+export const getMRMById = async (req, res) => {
   try {
-    const mrm = mrmData.find((m) => m.id === req.params.id);
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot fetch MRM.")) return;
+
+    const mrm = await findMRM(req.params.id);
     if (!mrm) {
       return res.status(404).json({ success: false, message: "Management Review Meeting not found" });
     }
@@ -242,12 +151,6 @@ export const getMRMById = (req, res) => {
 // POST /api/mrm - QMS Coordinator plans MRM (and optionally requests dual approvals)
 export const createMRM = async (req, res) => {
   try {
-    loadMRMFromDisk();
-    const userRole = (req.user?.role || req.headers["x-user-role"] || req.headers["x-demo-role"] || "").toLowerCase();
-    if (userRole && userRole !== "qm" && userRole !== "qmcoordinator" && userRole !== "head" && userRole !== "admin") {
-      // In demo mode or explicit coordinator schedule, permit planning
-    }
-
     const {
       id,
       title,
@@ -256,81 +159,86 @@ export const createMRM = async (req, res) => {
       scheduledDate,
       scheduledTime,
       venue,
-      agenda,
-      attendees,
       department,
       process,
-      requestApprovalImmediately
+      agenda,
+      attendees,
+      requestApprovalImmediately = true
     } = req.body;
 
     if (!title || !title.trim()) {
       return res.status(400).json({ success: false, message: "Meeting title is required" });
     }
 
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot create MRM.")) return;
+
+    const year = new Date().getFullYear();
+    const explicitId = typeof id === "string" ? id.trim() : "";
+    if (explicitId) {
+      const existsInDb = await MRM.exists({ id: explicitId });
+      if (existsInDb) {
+        return res.status(409).json({
+          success: false,
+          message: `Management Review Meeting with ID '${explicitId}' already exists.`
+        });
+      }
+    }
+
     const plannerName = req.user?.name || "QMS Coordinator";
     const plannerRole = req.user?.roleTitle || "QMS Coordinator";
     const isRequestingApproval = !!requestApprovalImmediately;
+    const userCreatedFlag =
+      typeof req.body.isUserCreated === "boolean"
+        ? req.body.isUserCreated
+        : typeof req.body.isNew === "boolean"
+          ? Boolean(req.body.isNew)
+          : true;
+
+    const mrmId = explicitId || (await generateMRMId(year));
 
     const newMRM = {
-      id: id || `MRM-${new Date().getFullYear()}-${String(mrmData.length + 1).padStart(3, "0")}`,
-      isNew: true,
+      id: mrmId,
+      isUserCreated: userCreatedFlag,
+      isNew: userCreatedFlag,
       createdAt: req.body.createdAt || Date.now(),
       title: title.trim(),
-      description: (description || "").trim(),
+      description: description || "Scheduled Management Review Meeting for academic quality compliance and ISO 9001 review.",
       version: "1.0",
       versionHistory: [],
-      status: isRequestingApproval ? "Pending Trust Head Approval" : "Planned",
+      status: isRequestingApproval ? "Pending Approval" : "Planned",
       stage: isRequestingApproval ? 2 : 1,
       targetMonth: targetMonth || "November 2026",
-      scheduledDate: scheduledDate || null,
+      scheduledDate: scheduledDate || "2026-11-28",
       scheduledTime: scheduledTime || "10:30 AM",
-      venue: venue || "Main Boardroom / Webex Video Conference",
+      venue: venue || "Main Boardroom / Webex Video Conference (Room 402)",
       plannedBy: plannerName,
       plannedByRole: plannerRole,
-      department: department || req.user?.department || "Quality Assurance & Compliance",
+      department: department || "Academic Quality & Compliance",
       process: process || "All Processes (Comprehensive Academic Quality Review)",
-      agenda: Array.isArray(agenda) && agenda.length ? agenda : [
+      agenda: Array.isArray(agenda) && agenda.length > 0 ? agenda : [
         "Review of previous MRM action items & closure status",
         "Analysis of student semester feedback & satisfaction index",
         "Course delivery milestones and practical lab examination results",
         "Resource allocation, software licenses & computing server capacity",
         "Recommendations for continual curriculum modernization"
       ],
-      attendees: Array.isArray(attendees) && attendees.length ? attendees : [
-        `${plannerName} (${plannerRole})`,
+      attendees: Array.isArray(attendees) && attendees.length > 0 ? attendees : [
+        "QMS Coordinator",
         "Trust Head",
         "Internal Auditor",
-        "Course Coordinator",
+        "Course Coordinator (Course Coordinator)",
         "Course Coordinator (AI)",
         "Course Coordinator (Cyber Security)"
       ],
       approvals: {
-        teamHead: {
-          status: "Pending",
-          decision: null,
-          approverName: null,
-          approverRole: null,
-          approvedAt: null,
-          remarks: null
-        },
-        internalAuditor: {
-          status: "Pending",
-          decision: null,
-          approverName: null,
-          approverRole: null,
-          approvedAt: null,
-          remarks: null
-        }
+        teamHead: { status: "Pending", decision: null, approverName: null, approverRole: null, approvedAt: null, remarks: null },
+        internalAuditor: { status: "Pending", decision: null, approverName: null, approverRole: null, approvedAt: null, remarks: null }
       },
       emailNotification: null,
       momFile: null,
       mom: null,
       trustHeadApproval: null,
       sharedWithAll: false,
-      sharedAt: null,
-      sharedBy: null,
-      sharedVersion: null,
-      recipients: ["All Course Coordinators", "Trust Head", "Internal Auditor"],
       acknowledgements: [],
       timeline: [
         {
@@ -338,65 +246,68 @@ export const createMRM = async (req, res) => {
           actor: `${plannerName} (${plannerRole})`,
           timestamp: formatNow(),
           version: "1.0",
-          details: scheduledDate
-            ? `Planned for ${scheduledDate} at ${scheduledTime || "10:30 AM"} in ${venue || "Main Boardroom"}`
-            : `Meeting plan drafted for ${targetMonth || "upcoming review period"}`
+          details: `Scheduled meeting "${title}" for ${scheduledDate || "upcoming date"} at ${scheduledTime || "10:30 AM"}.`
         }
       ]
     };
 
     if (isRequestingApproval) {
       newMRM.timeline.push({
-        action: "Submitted for Dual Approval",
+        action: "Approval Requested from Team Head & Internal Auditor",
         actor: `${plannerName} (${plannerRole})`,
         timestamp: formatNow(),
         version: "1.0",
         details: "Approval requested from Team Head (Trust Head) and Internal Auditor (Internal Auditor)."
       });
+    }
 
-      // Notify Team Head & Internal Auditor
+    const { isNew: _ignoreIsNew, ...mrmToCreate } = newMRM;
+    const createdDoc = await MRM.create(mrmToCreate);
+    if (explicitId) {
+      await advanceCounterAboveExplicitId(`MRM-${year}`, explicitId, MRM, {
+        regex: new RegExp(`^MRM-${year}-(\\d+)$`)
+      });
+    }
+    const createdRecord = normalizeUserCreatedRecord(createdDoc.toObject());
+
+    if (isRequestingApproval) {
       await persistNotification({
         title: "MRM Approval Request",
-        text: `${plannerName} requested your approval for "${newMRM.title}" (${newMRM.scheduledDate || newMRM.targetMonth}).`,
+        text: `${plannerName} requested Team Head approval for "${createdRecord.title}".`,
         targetRole: "Head"
       });
 
       await persistNotification({
-        title: "MRM Internal Audit Approval Request",
-        text: `${plannerName} requested your audit review and approval for "${newMRM.title}".`,
+        title: "MRM Internal Audit Verification Needed",
+        text: `${plannerName} requested Internal Auditor compliance signoff for "${createdRecord.title}".`,
         targetRole: "auditor"
       });
     }
 
-    const existingIdx = mrmData.findIndex((m) => m && m.id === newMRM.id);
-    if (existingIdx >= 0) {
-      mrmData[existingIdx] = { ...mrmData[existingIdx], ...newMRM };
-    } else {
-      mrmData.unshift(newMRM);
-    }
-    saveMRMToDisk();
-
-    activitiesData.unshift({
-      id: `ACT-${Date.now()}`,
+    await recordActivity({
       title: "MRM Scheduled",
-      detail: newMRM.title,
-      text: `MRM Scheduled: "${newMRM.title}"`,
+      detail: createdRecord.title,
+      text: `MRM Scheduled: "${createdRecord.title}"`,
       actor: plannerName,
-      time: "Just now",
-      tone: "blue",
-      timestamp: new Date().toISOString()
+      tone: "blue"
     });
 
-    notifyMRMChange("PLANNED", newMRM);
-    res.status(201).json({ success: true, data: newMRM });
+    notifyMRMChange("PLANNED", createdRecord);
+    res.status(201).json({ success: true, data: createdRecord });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    if (isDuplicateKeyError(error)) {
+      return res.status(409).json({ success: false, message: "MRM ID already exists." });
+    }
+    const code = error.statusCode || (error.name === "ValidationError" ? 400 : 500);
+    res.status(code).json({ success: false, message: error.message });
   }
 };
 
 // POST /api/mrm/:id/request-approval - QMS Coordinator asks for approval from Team Head & Internal Auditor
 export const requestApproval = async (req, res) => {
   try {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot request MRM approval.")) return;
+
     if (req.user?.role !== "qm") {
       return res.status(403).json({
         success: false,
@@ -404,74 +315,106 @@ export const requestApproval = async (req, res) => {
       });
     }
 
-    const mrm = await findMRM(req.params.id);
-    if (!mrm) {
+    const existing = await findMRM(req.params.id);
+    if (!existing) {
       return res.status(404).json({ success: false, message: "Management Review Meeting not found" });
     }
 
     const sender = req.user?.name || "QMS Coordinator";
     const senderRole = req.user?.roleTitle || "QMS Coordinator";
 
-    if (req.body.discussionPoints || req.body.actionItems || req.body.decisions) {
-      if (!mrm.mom) mrm.mom = {};
-      if (req.body.discussionPoints) mrm.mom.discussionPoints = req.body.discussionPoints;
-      if (req.body.actionItems) mrm.mom.actionItems = req.body.actionItems;
-      if (req.body.decisions) mrm.mom.decisions = req.body.decisions;
-      if (req.body.discussionPoints) mrm.discussionPoints = req.body.discussionPoints;
-      if (req.body.actionItems) mrm.actionItems = req.body.actionItems;
-      if (req.body.decisions) mrm.decisions = req.body.decisions;
+    const setUpdates = {
+      status: "Pending Approval",
+      stage: 2
+    };
+
+    if (req.body?.discussionPoints || req.body?.actionItems || req.body?.decisions) {
+      const mom = { ...(existing.mom || {}) };
+      if (req.body.discussionPoints) {
+        mom.discussionPoints = req.body.discussionPoints;
+        setUpdates.discussionPoints = req.body.discussionPoints;
+      }
+      if (req.body.actionItems) {
+        mom.actionItems = req.body.actionItems;
+        setUpdates.actionItems = req.body.actionItems;
+      }
+      if (req.body.decisions) {
+        mom.decisions = req.body.decisions;
+        setUpdates.decisions = req.body.decisions;
+      }
+      setUpdates.mom = mom;
     }
 
-    mrm.status = "Pending Approval";
-    mrm.stage = 2;
-    if (!mrm.approvals) {
-      mrm.approvals = {
-        teamHead: { status: "Pending", decision: null, approverName: null, approverRole: null, approvedAt: null, remarks: null },
-        internalAuditor: { status: "Pending", decision: null, approverName: null, approverRole: null, approvedAt: null, remarks: null }
-      };
-    } else {
-      if (!mrm.approvals.teamHead || mrm.approvals.teamHead.status !== "Approved") {
-        mrm.approvals.teamHead = { status: "Pending", decision: null, approverName: null, approverRole: null, approvedAt: null, remarks: null };
-      }
-      if (!mrm.approvals.internalAuditor || mrm.approvals.internalAuditor.status !== "Approved") {
-        mrm.approvals.internalAuditor = { status: "Pending", decision: null, approverName: null, approverRole: null, approvedAt: null, remarks: null };
-      }
-    }
+    // Reset active approval cycle so prior approvals never block fresh review after changes requested
+    setUpdates["approvals.teamHead"] = {
+      status: "Pending",
+      decision: null,
+      approverName: null,
+      approverRole: null,
+      approvedAt: null,
+      remarks: null
+    };
+    setUpdates["approvals.internalAuditor"] = {
+      status: "Pending",
+      decision: null,
+      approverName: null,
+      approverRole: null,
+      approvedAt: null,
+      remarks: null
+    };
 
-    mrm.timeline.push({
+    const timelineEntry = {
       action: "Submitted to Team Head for Approval",
       actor: `${sender} (${senderRole})`,
       timestamp: formatNow(),
-      version: mrm.version || "1.0",
+      version: existing.version || "1.0",
       details: "Meeting plan shared to Team Head (Trust Head) for formal review and approval."
-    });
+    };
 
-    // Notify Team Head
+    const updatedDoc = await MRM.findOneAndUpdate(
+      {
+        id: existing.id,
+        sharedWithAll: { $ne: true },
+        "emailNotification.sent": { $ne: true },
+        momFile: null,
+        $or: [
+          { stage: 1, status: "Planned" },
+          { status: "Changes Requested", stage: { $in: [1, 1.5, 2, 2.5, 3] } }
+        ]
+      },
+      { $set: { ...setUpdates, trustHeadApproval: null }, $push: { timeline: timelineEntry } },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updatedDoc) {
+      return resolveTransitionConflict(
+        res,
+        MRM,
+        req.params.id,
+        "Management Review Meeting",
+        (cur) => `Cannot submit MRM for approval from stage ${cur.stage} (${cur.status}).`
+      );
+    }
+    const mrm = normalizeUserCreatedRecord(updatedDoc);
+
     await persistNotification({
       title: "MRM Approval Request",
       text: `${sender} requested Team Head approval for "${mrm.title}".`,
       targetRole: "Head"
     });
-
-    // Notify Internal Auditor
     await persistNotification({
       title: "MRM Internal Audit Approval Request",
       text: `${sender} requested Internal Auditor compliance signoff for "${mrm.title}".`,
       targetRole: "auditor"
     });
 
-    activitiesData.unshift({
-      id: `ACT-${Date.now()}`,
+    await recordActivity({
       title: "Approval Requested",
       detail: mrm.title,
       text: `MRM "${mrm.title}" submitted to Team Head and Internal Auditor for approval`,
       actor: sender,
-      time: "Just now",
-      tone: "amber",
-      timestamp: new Date().toISOString()
+      tone: "amber"
     });
 
-    await saveMRMToDisk(mrm);
     notifyMRMChange("SUBMITTED_FOR_APPROVAL", mrm);
     res.json({
       success: true,
@@ -486,8 +429,10 @@ export const requestApproval = async (req, res) => {
 // POST /api/mrm/:id/approve - Team Head OR Internal Auditor approves
 export const approveMRM = async (req, res) => {
   try {
-    const mrm = await findMRM(req.params.id);
-    if (!mrm) {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot approve MRM.")) return;
+
+    const existing = await findMRM(req.params.id);
+    if (!existing) {
       return res.status(404).json({ success: false, message: "Management Review Meeting not found" });
     }
 
@@ -502,19 +447,16 @@ export const approveMRM = async (req, res) => {
       });
     }
 
-    const { remarks = "" } = req.body;
+    const { remarks = "" } = req.body || {};
     const approverName = req.user?.name || (isAuditor ? "Internal Auditor" : "Trust Head");
     const approverRole = req.user?.roleTitle || (isAuditor ? "Internal Auditor" : "Trust Head");
 
-    if (!mrm.approvals) {
-      mrm.approvals = {
-        teamHead: { status: "Pending" },
-        internalAuditor: { status: "Pending" }
-      };
-    }
+    const setUpdates = {};
+    let timelineEntry;
+    let atomicFilter;
 
     if (isTeamHead) {
-      mrm.approvals.teamHead = {
+      setUpdates["approvals.teamHead"] = {
         status: "Approved",
         decision: "Approved",
         approverName,
@@ -522,24 +464,33 @@ export const approveMRM = async (req, res) => {
         approvedAt: formatNow(),
         remarks: remarks || "Meeting agenda, date, and resource scope ratified by Team Head."
       };
-      mrm.trustHeadApproval = {
+      setUpdates.trustHeadApproval = {
         decision: "Approved",
         approved: true,
         approvedBy: approverName,
         approvedAt: formatNow(),
         remarks: remarks || "Meeting objectives ratified."
       };
-      mrm.status = "Approved";
-      mrm.stage = 3;
-      mrm.timeline.push({
+      setUpdates.status = "Approved";
+      setUpdates.stage = 2.5;
+      timelineEntry = {
         action: "Approved by Team Head",
         actor: `${approverName} (${approverRole})`,
         timestamp: formatNow(),
-        version: mrm.version || "1.0",
+        version: existing.version || "1.0",
         details: remarks || "Meeting schedule and agenda ratified by Team Head. Ready for QMS Coordinator to email notifications."
-      });
-    } else if (isAuditor) {
-      mrm.approvals.internalAuditor = {
+      };
+      atomicFilter = {
+        id: existing.id,
+        stage: 2,
+        status: "Pending Approval",
+        sharedWithAll: { $ne: true },
+        "emailNotification.sent": { $ne: true },
+        momFile: null,
+        "approvals.teamHead.status": { $ne: "Approved" }
+      };
+    } else {
+      setUpdates["approvals.internalAuditor"] = {
         status: "Approved",
         decision: "Approved",
         approverName,
@@ -547,44 +498,77 @@ export const approveMRM = async (req, res) => {
         approvedAt: formatNow(),
         remarks: remarks || "ISO 9001:2015 Clause 9.3 audit criteria satisfied. Approved."
       };
-      mrm.timeline.push({
+      timelineEntry = {
         action: "Audited & Verified by Internal Auditor",
         actor: `${approverName} (${approverRole})`,
         timestamp: formatNow(),
-        version: mrm.version || "1.0",
+        version: existing.version || "1.0",
         details: remarks || "Audit compliance verified by Internal Auditor."
-      });
+      };
+      atomicFilter = {
+        id: existing.id,
+        sharedWithAll: { $ne: true },
+        "emailNotification.sent": { $ne: true },
+        momFile: null,
+        "approvals.internalAuditor.status": { $ne: "Approved" },
+        $or: [
+          { stage: 2, status: "Pending Approval" },
+          { stage: { $in: [2.5, 3] }, status: { $in: ["Approved", "Approved by Trust Head"] } }
+        ]
+      };
     }
 
-    const teamHeadApproved = mrm.approvals?.teamHead?.status === "Approved" || mrm.status === "Approved";
+    const updatedDoc = await MRM.findOneAndUpdate(
+      atomicFilter,
+      { $set: setUpdates, $push: { timeline: timelineEntry } },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updatedDoc) {
+      return resolveTransitionConflict(
+        res,
+        MRM,
+        req.params.id,
+        "Management Review Meeting",
+        (cur) => {
+          if (isTeamHead && cur.approvals?.teamHead?.status === "Approved") {
+            return "Team Head has already approved this MRM.";
+          }
+          if (isAuditor && cur.approvals?.internalAuditor?.status === "Approved") {
+            return "Internal Auditor has already approved this MRM.";
+          }
+          return `Cannot approve MRM in current state: stage ${cur.stage} (${cur.status}).`;
+        }
+      );
+    }
+    const mrm = normalizeUserCreatedRecord(updatedDoc);
 
-    if (teamHeadApproved) {
-      mrm.status = "Approved";
-      mrm.stage = 3;
+    const teamHeadApproved =
+      mrm.approvals?.teamHead?.status === "Approved" ||
+      mrm.status === "Approved" ||
+      mrm.status === "Approved by Trust Head";
 
-      // Notify QMS Coordinator
+    if (isTeamHead && teamHeadApproved) {
       await persistNotification({
         title: "MRM Meeting Approved by Team Head!",
         text: `"${mrm.title}" was approved by Team Head ${mrm.approvals?.teamHead?.approverName || "Trust Head"}. You can now share the meeting notification via email to all Course Coordinators, Team Head, and Internal Auditors.`,
         targetRole: "qm"
       });
 
-      activitiesData.unshift({
-        id: `ACT-${Date.now()}`,
+      await recordActivity({
         title: "MRM Approved",
         detail: mrm.title,
         text: `MRM "${mrm.title}" approved by Team Head. Ready for email dispatch.`,
         actor: approverName,
-        time: "Just now",
-        tone: "green",
-        timestamp: new Date().toISOString()
+        tone: "green"
       });
     }
 
     notifyMRMChange("APPROVED", mrm);
     res.json({
       success: true,
-      message: `Approval recorded by ${approverRole}. MRM is approved and ready for email dispatch.`,
+      message: teamHeadApproved
+        ? `Approval recorded by ${approverRole}. MRM is approved and ready for email dispatch.`
+        : `Approval recorded by ${approverRole}. Awaiting Trust Head approval.`,
       data: mrm
     });
   } catch (error) {
@@ -595,12 +579,21 @@ export const approveMRM = async (req, res) => {
 // POST /api/mrm/:id/request-changes - Team Head or Auditor requests changes
 export const requestChangesMRM = async (req, res) => {
   try {
-    const mrm = mrmData.find((m) => m.id === req.params.id);
-    if (!mrm) {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot request MRM changes.")) return;
+
+    if (req.user?.role !== "Head" && req.user?.role !== "auditor") {
+      return res.status(403).json({
+        success: false,
+        message: "Unauthorized: Only Trust Head or Internal Auditor can request changes on an MRM plan."
+      });
+    }
+
+    const existing = await findMRM(req.params.id);
+    if (!existing) {
       return res.status(404).json({ success: false, message: "Management Review Meeting not found" });
     }
 
-    const { remarks, comments } = req.body;
+    const { remarks, comments } = req.body || {};
     const correctionComments = remarks || comments;
     if (!correctionComments || !correctionComments.trim()) {
       return res.status(400).json({
@@ -612,10 +605,13 @@ export const requestChangesMRM = async (req, res) => {
     const reviewerName = req.user?.name || "Reviewer";
     const reviewerRole = req.user?.roleTitle || (req.user?.role === "auditor" ? "Internal Auditor" : "Trust Head");
 
-    mrm.status = "Changes Requested";
-    if (!mrm.approvals) mrm.approvals = {};
+    const setUpdates = {
+      status: "Changes Requested",
+      stage: 1.5,
+      trustHeadApproval: null
+    };
     if (req.user?.role === "auditor") {
-      mrm.approvals.internalAuditor = {
+      setUpdates["approvals.internalAuditor"] = {
         status: "Changes Requested",
         decision: "Changes Requested",
         approverName: reviewerName,
@@ -624,7 +620,7 @@ export const requestChangesMRM = async (req, res) => {
         remarks: correctionComments.trim()
       };
     } else {
-      mrm.approvals.teamHead = {
+      setUpdates["approvals.teamHead"] = {
         status: "Changes Requested",
         decision: "Changes Requested",
         approverName: reviewerName,
@@ -634,13 +630,38 @@ export const requestChangesMRM = async (req, res) => {
       };
     }
 
-    mrm.timeline.push({
+    const timelineEntry = {
       action: `Corrections Requested by ${reviewerRole}`,
       actor: `${reviewerName} (${reviewerRole})`,
       timestamp: formatNow(),
-      version: mrm.version || "1.0",
+      version: existing.version || "1.0",
       details: correctionComments.trim()
-    });
+    };
+
+    const updatedDoc = await MRM.findOneAndUpdate(
+      {
+        id: existing.id,
+        sharedWithAll: { $ne: true },
+        "emailNotification.sent": { $ne: true },
+        momFile: null,
+        $or: [
+          { stage: 2, status: "Pending Approval" },
+          { stage: { $in: [2.5, 3] }, status: { $in: ["Approved", "Approved by Trust Head"] } }
+        ]
+      },
+      { $set: setUpdates, $push: { timeline: timelineEntry } },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updatedDoc) {
+      return resolveTransitionConflict(
+        res,
+        MRM,
+        req.params.id,
+        "Management Review Meeting",
+        (cur) => `Cannot request changes for MRM in stage ${cur.stage} (${cur.status}).`
+      );
+    }
+    const mrm = normalizeUserCreatedRecord(updatedDoc);
 
     await persistNotification({
       title: "MRM Plan Corrections Requested",
@@ -662,12 +683,21 @@ export const requestChangesMRM = async (req, res) => {
 // POST /api/mrm/:id/reject - Rejection
 export const rejectMRM = async (req, res) => {
   try {
-    const mrm = mrmData.find((m) => m.id === req.params.id);
-    if (!mrm) {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot reject MRM.")) return;
+
+    if (req.user?.role !== "Head" && req.user?.role !== "auditor") {
+      return res.status(403).json({
+        success: false,
+        message: "Unauthorized: Only Trust Head or Internal Auditor can reject an MRM plan."
+      });
+    }
+
+    const existing = await findMRM(req.params.id);
+    if (!existing) {
       return res.status(404).json({ success: false, message: "Management Review Meeting not found" });
     }
 
-    const { reason, remarks } = req.body;
+    const { reason, remarks } = req.body || {};
     const mandatoryReason = reason || remarks;
 
     if (!mandatoryReason || !mandatoryReason.trim()) {
@@ -680,14 +710,38 @@ export const rejectMRM = async (req, res) => {
     const reviewerName = req.user?.name || "Reviewer";
     const reviewerRole = req.user?.roleTitle || (req.user?.role === "auditor" ? "Internal Auditor" : "Trust Head");
 
-    mrm.status = "Rejected";
-    mrm.timeline.push({
+    const timelineEntry = {
       action: `Rejected by ${reviewerRole}`,
       actor: `${reviewerName} (${reviewerRole})`,
       timestamp: formatNow(),
-      version: mrm.version || "1.0",
+      version: existing.version || "1.0",
       details: `Rejection reason: ${mandatoryReason.trim()}`
-    });
+    };
+
+    const updatedDoc = await MRM.findOneAndUpdate(
+      {
+        id: existing.id,
+        sharedWithAll: { $ne: true },
+        "emailNotification.sent": { $ne: true },
+        momFile: null,
+        $or: [
+          { stage: 2, status: "Pending Approval" },
+          { stage: { $in: [2.5, 3] }, status: { $in: ["Approved", "Approved by Trust Head"] } }
+        ]
+      },
+      { $set: { status: "Rejected", trustHeadApproval: null }, $push: { timeline: timelineEntry } },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updatedDoc) {
+      return resolveTransitionConflict(
+        res,
+        MRM,
+        req.params.id,
+        "Management Review Meeting",
+        (cur) => `Cannot reject MRM in stage ${cur.stage} (${cur.status}).`
+      );
+    }
+    const mrm = normalizeUserCreatedRecord(updatedDoc);
 
     await persistNotification({
       title: "MRM Plan Rejected",
@@ -709,12 +763,13 @@ export const rejectMRM = async (req, res) => {
 // POST /api/mrm/:id/share-email - Share meeting notification to Course Coordinators, Trust Head, and Internal Auditor through Email
 export const shareMeetingEmail = async (req, res) => {
   try {
-    const mrm = await findMRM(req.params.id);
-    if (!mrm) {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot share MRM notification.")) return;
+
+    const existing = await findMRM(req.params.id);
+    if (!existing) {
       return res.status(404).json({ success: false, message: "Management Review Meeting not found" });
     }
 
-    // Role check: Only QMS Coordinator can dispatch official emails
     if (req.user?.role !== "qm") {
       return res.status(403).json({
         success: false,
@@ -722,80 +777,60 @@ export const shareMeetingEmail = async (req, res) => {
       });
     }
 
-    // Verification: Team Head approval is required
     const teamHeadApproved =
-      mrm.approvals?.teamHead?.status === "Approved" ||
-      mrm.status === "Approved" ||
-      mrm.trustHeadApproval?.approved;
+      existing.approvals?.teamHead?.status === "Approved" ||
+      existing.status === "Approved" ||
+      existing.trustHeadApproval?.approved;
 
     if (!teamHeadApproved) {
-      return res.status(400).json({
+      return res.status(409).json({
         success: false,
-        message: "Workflow requirement: Team Head approval is required before sharing the meeting notification through email."
+        message: "Workflow conflict: Team Head approval is required before sharing the meeting notification through email.",
+        currentStatus: existing.status,
+        currentStage: existing.stage
       });
     }
 
     const senderName = req.user?.name || "QMS Coordinator";
     const senderRole = req.user?.roleTitle || "QMS Coordinator";
 
-    // Build recipient list strictly from active MongoDB records (DEF-001 fix)
-    let dbUsers = [];
-    if (mongoose.connection.readyState === 1) {
-      try {
-        dbUsers = await User.find({
-          role: { $in: ["owner", "Head", "auditor"] },
-          status: "Active"
-        }).select("name email role roleTitle").lean();
-      } catch (err) {
-        console.warn("Could not query User collection for MRM recipients:", err.message);
-      }
-    }
+    const dbUsers = await User.find({
+      role: { $in: ["owner", "Head", "auditor"] },
+      status: "Active"
+    }).select("name email role roleTitle").lean();
 
-    const recipients = [];
-    if (dbUsers.length > 0) {
-      dbUsers.forEach((u) => {
-        const roleLabel =
-          u.role === "owner"
-            ? "Course Coordinator"
-            : u.role === "Head"
-              ? "Trust Head"
-              : "Internal Auditor";
-        recipients.push({
-          role: roleLabel,
-          name: u.name,
-          email: u.email
-        });
-      });
-    } else {
-      recipients.push(
-        { role: "Course Coordinator", name: "Course Coordinator", email: "coordinator@cdac.in" },
-        { role: "Trust Head", name: "Trust Head", email: "head@cdac.in" },
-        { role: "Internal Auditor", name: "Internal Auditor", email: "auditor@cdac.in" }
-      );
-    }
+    const recipients = dbUsers.map((u) => ({
+      role:
+        u.role === "owner"
+          ? "Course Coordinator"
+          : u.role === "Head"
+            ? "Trust Head"
+            : "Internal Auditor",
+      name: u.name,
+      email: u.email
+    }));
 
-    const headName = mrm.approvals?.teamHead?.approverName || "Trust Head";
-    const auditorName = mrm.approvals?.internalAuditor?.approverName || "Internal Auditor";
-    const ccList = recipients.filter((r) => r.role === "Course Coordinator");
-    const ccNames = ccList.map((r) => r.name).join(", ") || "Course Coordinators";
+    const headName = existing.approvals?.teamHead?.approverName || "Trust Head";
+    const auditorName = existing.approvals?.internalAuditor?.approverName || "Internal Auditor";
+    const ccNames = recipients.filter((r) => r.role === "Course Coordinator").map((r) => r.name).join(", ") || "Course Coordinators";
 
-    const emailSubject = `Official Notice: ${mrm.title} Scheduled for ${mrm.scheduledDate || "Upcoming Date"} at ${mrm.scheduledTime || "10:30 AM"}`;
+    const emailSubject = `Official Notice: ${existing.title} Scheduled for ${existing.scheduledDate || "Upcoming Date"} at ${existing.scheduledTime || "10:30 AM"}`;
     const emailHtml = `
       <div style="font-family: Arial, sans-serif; padding: 20px; color: #1e293b; max-width: 600px; line-height: 1.6;">
         <h2 style="color: #0f172a; border-bottom: 2px solid #2563eb; padding-bottom: 8px;">Management Review Meeting (MRM) Notice</h2>
         <p>Dear Course Coordinators, Trust Head, and Internal Auditor,</p>
-        <p>You are hereby notified that the following Management Review Meeting has received required approvals (Trust Head: ${headName}${mrm.approvals?.internalAuditor?.approved ? `, Internal Auditor: ${auditorName}` : ""}) and is officially scheduled:</p>
+        <p>You are hereby notified that the following Management Review Meeting has received required approvals (Trust Head: ${headName}${existing.approvals?.internalAuditor?.approved ? `, Internal Auditor: ${auditorName}` : ""}) and is officially scheduled:</p>
         
         <table style="width: 100%; border-collapse: collapse; margin: 16px 0; background: #f8fafc; border-radius: 8px; overflow: hidden;">
-          <tr><td style="padding: 10px; font-weight: bold; width: 140px; border-bottom: 1px solid #e2e8f0;">Meeting:</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">${mrm.title}</td></tr>
-          <tr><td style="padding: 10px; font-weight: bold; border-bottom: 1px solid #e2e8f0;">Date & Time:</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">${mrm.scheduledDate || "TBA"} at ${mrm.scheduledTime || "10:30 AM"}</td></tr>
-          <tr><td style="padding: 10px; font-weight: bold; border-bottom: 1px solid #e2e8f0;">Venue:</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">${mrm.venue || "Main Boardroom / Webex Video Conference"}</td></tr>
+          <tr><td style="padding: 10px; font-weight: bold; width: 140px; border-bottom: 1px solid #e2e8f0;">Meeting:</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">${existing.title}</td></tr>
+          <tr><td style="padding: 10px; font-weight: bold; border-bottom: 1px solid #e2e8f0;">Date & Time:</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">${existing.scheduledDate || "TBA"} at ${existing.scheduledTime || "10:30 AM"}</td></tr>
+          <tr><td style="padding: 10px; font-weight: bold; border-bottom: 1px solid #e2e8f0;">Venue:</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">${existing.venue || "Main Boardroom / Webex Video Conference"}</td></tr>
           <tr><td style="padding: 10px; font-weight: bold; border-bottom: 1px solid #e2e8f0;">Organized By:</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">${senderName} (${senderRole})</td></tr>
         </table>
 
         <h3 style="color: #1e293b; margin-top: 20px;">Meeting Agenda:</h3>
         <ol style="padding-left: 20px;">
-          ${(mrm.agenda || []).map((item) => `<li style="margin-bottom: 6px;">${item}</li>`).join("")}
+          ${(existing.agenda || []).map((item) => `<li style="margin-bottom: 6px;">${item}</li>`).join("")}
         </ol>
 
         <p style="margin-top: 20px; font-size: 13px; color: #64748b;">
@@ -805,12 +840,7 @@ export const shareMeetingEmail = async (req, res) => {
       </div>
     `;
 
-    mrm.status = "Notification Sent";
-    mrm.stage = 4;
-    mrm.sharedWithAll = true;
-    mrm.sharedAt = formatNow();
-    mrm.sharedBy = senderName;
-    mrm.emailNotification = {
+    const emailNotification = {
       sent: true,
       sentAt: formatNow(),
       sentBy: `${senderName} (${senderRole})`,
@@ -820,40 +850,74 @@ export const shareMeetingEmail = async (req, res) => {
       emailBodyHtml: emailHtml
     };
 
-    mrm.timeline.push({
+    const timelineEntry = {
       action: "Meeting Notification Sent via Email",
       actor: `${senderName} (${senderRole})`,
       timestamp: formatNow(),
-      version: mrm.version || "1.0",
+      version: existing.version || "1.0",
       details: `Meeting invitation successfully emailed to all Course Coordinators (${ccNames}), Trust Head (${headName}), and Internal Auditor (${auditorName}).`
-    });
+    };
 
-    // Notify all Course Coordinators
+    const updatedDoc = await MRM.findOneAndUpdate(
+      {
+        id: existing.id,
+        stage: { $in: [2.5, 3] },
+        status: { $in: ["Approved", "Approved by Trust Head"] },
+        sharedWithAll: { $ne: true },
+        "emailNotification.sent": { $ne: true },
+        momFile: null,
+        $or: [
+          { "approvals.teamHead.status": "Approved" },
+          { status: { $in: ["Approved", "Approved by Trust Head"] } },
+          { "trustHeadApproval.approved": true }
+        ]
+      },
+      {
+        $set: {
+          status: "Notification Sent",
+          stage: 3,
+          sharedWithAll: true,
+          sharedAt: formatNow(),
+          sharedBy: senderName,
+          emailNotification
+        },
+        $push: { timeline: timelineEntry }
+      },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updatedDoc) {
+      return resolveTransitionConflict(
+        res,
+        MRM,
+        req.params.id,
+        "Management Review Meeting",
+        (cur) =>
+          cur.emailNotification?.sent || cur.sharedWithAll || cur.stage >= 3
+            ? "Meeting notification email has already been dispatched for this MRM."
+            : `Cannot share meeting notification in stage ${cur.stage} (${cur.status}).`
+      );
+    }
+    const mrm = normalizeUserCreatedRecord(updatedDoc);
+
     await persistNotification({
       title: "MRM Meeting Notification Received via Email",
       text: `Official invite sent for "${mrm.title}" on ${mrm.scheduledDate || "TBA"} at ${mrm.scheduledTime || "10:30 AM"}. Check your email inbox.`,
       targetRole: "owner"
     });
-
-    // Notify Trust Head & Auditor
     await persistNotification({
       title: "MRM Notification Email Dispatched",
       text: `Meeting notification email dispatched to all Course Coordinators, Trust Head, and Internal Auditor.`,
       targetRole: "all"
     });
 
-    activitiesData.unshift({
-      id: `ACT-${Date.now()}`,
+    await recordActivity({
       title: "MRM Notification Sent",
       detail: mrm.title,
       text: `MRM notification email sent for "${mrm.title}"`,
       actor: senderName,
-      time: "Just now",
-      tone: "green",
-      timestamp: new Date().toISOString()
+      tone: "green"
     });
 
-    await saveMRMToDisk(mrm);
     notifyMRMChange("EMAIL_DISPATCHED", mrm);
     res.json({
       success: true,
@@ -868,12 +932,13 @@ export const shareMeetingEmail = async (req, res) => {
 // POST /api/mrm/:id/upload-mom - Once meeting is done, QMS Coordinator uploads the MoM file (seen by everyone)
 export const uploadMoMFile = async (req, res) => {
   try {
-    const mrm = await findMRM(req.params.id);
-    if (!mrm) {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot upload MoM file.")) return;
+
+    const existing = await findMRM(req.params.id);
+    if (!existing) {
       return res.status(404).json({ success: false, message: "Management Review Meeting not found" });
     }
 
-    // Role check: Only QMS Coordinator can upload official MoM files
     if (req.user?.role !== "qm") {
       return res.status(403).json({
         success: false,
@@ -890,12 +955,12 @@ export const uploadMoMFile = async (req, res) => {
       discussionPoints,
       actionItems,
       decisions
-    } = req.body;
+    } = req.body || {};
 
     const uploaderName = req.user?.name || "QMS Coordinator";
     const uploaderRole = req.user?.roleTitle || "QMS Coordinator";
     const uploadedFile = req.file;
-    const chosenFileName = uploadedFile ? uploadedFile.originalname : (fileName || `MRM_${mrm.id}_Minutes_Of_Meeting.pdf`);
+    const chosenFileName = uploadedFile ? uploadedFile.originalname : (fileName || `MRM_${existing.id}_Minutes_Of_Meeting.pdf`);
     const fileUrl = uploadedFile ? `/uploads/${uploadedFile.filename}` : "";
     const fileSizeStr = uploadedFile ? `${(uploadedFile.size / 1024).toFixed(1)} KB` : (fileSize || "2.1 MB");
 
@@ -908,7 +973,7 @@ export const uploadMoMFile = async (req, res) => {
       uploadedBy: uploaderName,
       uploadedByRole: uploaderRole,
       uploadedAt: formatNow(),
-      downloadUrl: fileUrl || `/api/mrm/${mrm.id}/mom-download`,
+      downloadUrl: fileUrl || `/api/mrm/${existing.id}/mom-download`,
       summary: summary || "Official Minutes of Meeting recorded and signed by the Quality Office.",
       discussionPoints: Array.isArray(discussionPoints) && discussionPoints.length ? discussionPoints : [
         "Course delivery milestones and syllabi progress reviewed across all departments.",
@@ -930,35 +995,59 @@ export const uploadMoMFile = async (req, res) => {
       ]
     };
 
-    mrm.momFile = momRecord;
-    mrm.mom = momRecord; // backward compatibility
-    mrm.status = "MoM Uploaded";
-    mrm.stage = 5;
-
-    mrm.timeline.push({
+    const timelineEntry = {
       action: "MoM File Uploaded (Public Access)",
       actor: `${uploaderName} (${uploaderRole})`,
       timestamp: formatNow(),
-      version: mrm.version || "1.0",
+      version: existing.version || "1.0",
       details: `Official Minutes of Meeting file (${chosenFileName}) uploaded and published. Visible to everyone across the QMS platform.`
-    });
+    };
 
-    // Broadcast notification to EVERYONE
+    const updatedDoc = await MRM.findOneAndUpdate(
+      {
+        id: existing.id,
+        stage: { $in: [3, 4] },
+        status: { $in: ["Notification Sent", "Shared"] },
+        momFile: null,
+        $or: [{ sharedWithAll: true }, { "emailNotification.sent": true }]
+      },
+      {
+        $set: {
+          momFile: momRecord,
+          mom: momRecord,
+          status: "MoM Uploaded",
+          stage: 4
+        },
+        $push: { timeline: timelineEntry }
+      },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updatedDoc) {
+      return resolveTransitionConflict(
+        res,
+        MRM,
+        req.params.id,
+        "Management Review Meeting",
+        (cur) =>
+          cur.momFile || cur.status === "MoM Uploaded" || cur.status === "Completed" || cur.stage >= 4
+            ? "Minutes of Meeting (MoM) file has already been uploaded for this MRM."
+            : `Cannot upload MoM file before meeting notification is sent (current stage ${cur.stage}, status ${cur.status}).`
+      );
+    }
+    const mrm = normalizeUserCreatedRecord(updatedDoc);
+
     await persistNotification({
       title: "New MoM Document Published",
       text: `${uploaderName} uploaded the official Minutes of Meeting file for "${mrm.title}". It is now open for everyone to view and download.`,
       targetRole: "all"
     });
 
-    activitiesData.unshift({
-      id: `ACT-${Date.now()}`,
+    await recordActivity({
       title: "MoM Uploaded",
       detail: mrm.title,
       text: `MoM file uploaded for "${mrm.title}"`,
       actor: uploaderName,
-      time: "Just now",
-      tone: "green",
-      timestamp: new Date().toISOString()
+      tone: "green"
     });
 
     notifyMRMChange("MOM_UPLOADED", mrm);
@@ -975,6 +1064,8 @@ export const uploadMoMFile = async (req, res) => {
 // GET /api/mrm/:id/mom-download - Download the MoM file (accessible by everyone)
 export const downloadMoMFile = async (req, res) => {
   try {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot download MoM file.")) return;
+
     const mrm = await findMRM(req.params.id);
     if (!mrm) {
       return res.status(404).json({ success: false, message: "Management Review Meeting not found" });
@@ -990,7 +1081,6 @@ export const downloadMoMFile = async (req, res) => {
 
     const fileName = mom.fileName || `MRM_${mrm.id}_MoM.txt`;
 
-    // If fileData is provided as Base64 Data URL, decode and stream
     if (mom.fileData && mom.fileData.includes("base64,")) {
       const parts = mom.fileData.split(";base64,");
       const contentType = parts[0].replace("data:", "");
@@ -1001,7 +1091,6 @@ export const downloadMoMFile = async (req, res) => {
       return res.send(buffer);
     }
 
-    // Otherwise generate a beautifully formatted official text/document extract
     const momExtract = `
 ================================================================================
           CENTRE FOR DEVELOPMENT OF ADVANCED COMPUTING (C-DAC)
@@ -1049,7 +1138,7 @@ ${(mom.discussionPoints || []).map((pt, i) => `   (${i + 1}) ${pt}`).join("\n")}
 --------------------------------------------------------------------------------
 5. DECISIONS RATIFIED
 --------------------------------------------------------------------------------
-${(mom.decisions || []).map((d, i) => `   [✓] ${d}`).join("\n")}
+${(mom.decisions || []).map((d) => `   [✓] ${d}`).join("\n")}
 
 --------------------------------------------------------------------------------
 6. ACTION ITEMS ASSIGNED
@@ -1075,60 +1164,103 @@ Official QMS Document • Digitally Generated & Verified by QMS Platform
   }
 };
 
-// Legacy backward-compatibility routes
-export const scheduleMRM = (req, res) => {
-  createMRM(req, res);
-};
+export const scheduleMRM = (req, res) => createMRM(req, res);
 
-export const updateMRM = (req, res) => {
+export const updateMRM = async (req, res) => {
   try {
-    const idx = mrmData.findIndex((m) => m.id === req.params.id);
-    if (idx === -1) {
-      return res.status(404).json({ success: false, message: "Management Review Meeting not found" });
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot update MRM.")) return;
+
+    const {
+      _id,
+      id: _ignoreId,
+      isNew: _ignoreIsNew,
+      stage: _ignoreStage,
+      status: _ignoreStatus,
+      approvals: _ignoreApprovals,
+      trustHeadApproval: _ignoreTrustHeadApproval,
+      emailNotification: _ignoreEmailNotification,
+      sharedWithAll: _ignoreSharedWithAll,
+      sharedAt: _ignoreSharedAt,
+      sharedBy: _ignoreSharedBy,
+      momFile: _ignoreMomFile,
+      mom: _ignoreMom,
+      timeline: _ignoreTimeline,
+      ...rawBody
+    } = req.body || {};
+    const updatedDoc = await MRM.findOneAndUpdate(
+      { id: req.params.id, status: { $nin: ["Archived", "Rejected"] } },
+      { $set: rawBody },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updatedDoc) {
+      return resolveTransitionConflict(
+        res,
+        MRM,
+        req.params.id,
+        "Management Review Meeting",
+        (cur) => `Cannot update MRM in terminal status (${cur.status}).`
+      );
     }
-    mrmData[idx] = { ...mrmData[idx], ...req.body, id: mrmData[idx].id };
-    res.json({ success: true, data: mrmData[idx] });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const saveMoM = (req, res) => {
-  uploadMoMFile(req, res);
-};
-
-export const submitForApproval = (req, res) => {
-  requestApproval(req, res);
-};
-
-export const resubmitMRM = (req, res) => {
-  requestApproval(req, res);
-};
-
-export const shareMRM = (req, res) => {
-  shareMeetingEmail(req, res);
-};
-
-export const acknowledgeMRM = (req, res) => {
-  res.json({ success: true, message: "Acknowledged receipt" });
-};
-
-export const archiveMRM = (req, res) => {
-  try {
-    const mrm = mrmData.find((m) => m.id === req.params.id);
-    if (!mrm) return res.status(404).json({ success: false, message: "Not found" });
-    mrm.status = "Archived";
+    const mrm = normalizeUserCreatedRecord(updatedDoc);
+    notifyMRMChange("UPDATED", mrm);
     res.json({ success: true, data: mrm });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
-export const deleteMRM = (req, res) => {
+export const saveMoM = (req, res) => uploadMoMFile(req, res);
+export const submitForApproval = (req, res) => requestApproval(req, res);
+export const resubmitMRM = (req, res) => requestApproval(req, res);
+export const shareMRM = (req, res) => shareMeetingEmail(req, res);
+
+export const acknowledgeMRM = async (req, res) => {
   try {
-    const idx = mrmData.findIndex((m) => m.id === req.params.id);
-    if (idx === -1) return res.status(404).json({ success: false, message: "Not found" });
-    mrmData.splice(idx, 1);
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot acknowledge MRM.")) return;
+
+    const existing = await findMRM(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: "Management Review Meeting not found" });
+    }
+    res.json({ success: true, message: "Acknowledged receipt", data: existing });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const archiveMRM = async (req, res) => {
+  try {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot archive MRM.")) return;
+
+    const updatedDoc = await MRM.findOneAndUpdate(
+      { id: req.params.id, status: { $ne: "Archived" } },
+      { $set: { status: "Archived" } },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updatedDoc) {
+      return resolveTransitionConflict(
+        res,
+        MRM,
+        req.params.id,
+        "Management Review Meeting",
+        () => "MRM is already archived."
+      );
+    }
+    const mrm = normalizeUserCreatedRecord(updatedDoc);
+    notifyMRMChange("ARCHIVED", mrm);
+    res.json({ success: true, data: mrm });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const deleteMRM = async (req, res) => {
+  try {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot delete MRM.")) return;
+
+    const deletedDoc = await MRM.findOneAndDelete({ id: req.params.id }).lean();
+    if (!deletedDoc) return res.status(404).json({ success: false, message: "Not found" });
+    notifyMRMChange("DELETED", { id: req.params.id });
     res.json({ success: true, message: "Deleted successfully" });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

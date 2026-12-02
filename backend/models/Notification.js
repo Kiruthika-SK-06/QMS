@@ -10,12 +10,16 @@ const notificationSchema = new mongoose.Schema(
     targetRole: { type: String, default: "all" },
     role: { type: String, default: "all" },
     read: { type: Boolean, default: false },
+    link: { type: String, default: "" },
     createdAt: { type: String, default: () => new Date().toISOString() },
     timestamp: { type: String, default: () => new Date().toISOString() },
     type: { type: String, default: "info" }
   },
   { timestamps: true }
 );
+
+notificationSchema.index({ targetRole: 1, read: 1, createdAt: -1 });
+notificationSchema.index({ role: 1, read: 1 });
 
 notificationSchema.pre("validate", async function () {
   if (!this.text && this.message) this.text = this.message;

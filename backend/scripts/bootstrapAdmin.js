@@ -20,6 +20,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { User } from "../models/User.js";
 import { AuthAudit } from "../models/AuthAudit.js";
+import { generateBootstrapUserId, generateEventId } from "../utils/idGenerator.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -102,7 +103,7 @@ async function runBootstrap() {
     // 3. Hash password with bcrypt
     const hashedPassword = await bcrypt.hash(password, 10);
     const username = email.split("@")[0].toLowerCase();
-    const userId = `USR-BOOTSTRAP-${Date.now().toString().slice(-4)}`;
+    const userId = await generateBootstrapUserId();
 
     const initials = name
       .split(" ")
@@ -143,7 +144,7 @@ async function runBootstrap() {
 
     // 5. Record authentication audit event
     await AuthAudit.create({
-      id: `AUDIT-BOOTSTRAP-${Date.now()}`,
+      id: generateEventId("AUDIT-BOOTSTRAP"),
       action: "BOOTSTRAP_ADMIN_CREATED",
       actor: name,
       targetEmail: email,

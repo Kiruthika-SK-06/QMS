@@ -189,4 +189,21 @@ export const getDBStatus = () => {
   };
 };
 
-export default { connectDB, getDBStatus, redactMongoUri };
+/**
+ * Ensures MongoDB is connected before serving a database-backed operation.
+ * Returns true if connected; otherwise sends HTTP 503 and returns false.
+ */
+export const requireDbConnection = (res, message = "Database service unavailable. Please retry once connected.") => {
+  if (mongoose.connection.readyState === 1) {
+    return true;
+  }
+  if (res) {
+    res.status(503).json({
+      success: false,
+      message
+    });
+  }
+  return false;
+};
+
+export default { connectDB, getDBStatus, redactMongoUri, requireDbConnection };

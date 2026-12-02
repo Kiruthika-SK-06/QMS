@@ -297,9 +297,9 @@ export default function ExternalAudit() {
     }
 
     setSubmitting(true);
-    setShowLogModal(false);
     try {
       await logExternalAuditSchedule(logForm);
+      setShowLogModal(false);
       showToast("Incoming External Audit schedule logged! You can now share it to all stakeholders.");
     } catch (err) {
       alert(err.message || "Failed to log external audit schedule");

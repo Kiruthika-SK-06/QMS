@@ -68,8 +68,8 @@ export default function Tasks() {
       {showModal && (
         <TaskModal
           onClose={() => setShowModal(false)}
-          onSave={(task) => {
-            addTask(task);
+          onSave={async (task) => {
+            await addTask(task);
             setShowModal(false);
           }}
         />

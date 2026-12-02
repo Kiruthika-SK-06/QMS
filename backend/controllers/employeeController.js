@@ -1,47 +1,25 @@
-import mongoose from "mongoose";
 import { Employee } from "../models/Employee.js";
 import { Task } from "../models/Task.js";
-import { employeesData } from "../data/employees.js";
-import { tasksData } from "../data/tasks.js";
+import { requireDbConnection } from "../config/db.js";
+import {
+  generateEmployeeId,
+  generateEmployeeCode,
+  advanceCounterAboveExplicitId,
+  isDuplicateKeyError,
+  acquireUniqueClaim,
+  releaseUniqueClaim
+} from "../utils/idGenerator.js";
 
-// Helper for dynamic enrichment of task counts
+// Dynamic enrichment of task counts strictly from MongoDB
 const enrichEmployees = async (list) => {
-  if (!Array.isArray(list)) return [];
+  const allTasks = await Task.find({}).lean();
 
-  if (mongoose.connection.readyState === 1) {
-    try {
-      return await Promise.all(
-        list.map(async (emp) => {
-          const empTasks = await Task.find({
-            $or: [
-              { employee: { $regex: emp.name, $options: "i" } },
-              { assignedTo: { $regex: emp.name, $options: "i" } }
-            ]
-          }).lean();
-
-          const completed = empTasks.filter((t) => t.status === "Completed").length;
-          const pending = empTasks.filter((t) => t.status !== "Completed").length;
-
-          return {
-            ...emp,
-            assigned: empTasks.length,
-            completed,
-            pending
-          };
-        })
-      );
-    } catch (err) {
-      console.warn("enrichEmployees DB error:", err.message);
-    }
-  }
-
-  // Dual-mode fallback from controlled tasks data
   return list.map((emp) => {
     const empName = (emp.name || "").toLowerCase();
-    const empTasks = tasksData.filter(
+    const empTasks = allTasks.filter(
       (t) =>
-        (t.employee && t.employee.toLowerCase().includes(empName)) ||
-        (t.assignedTo && t.assignedTo.toLowerCase().includes(empName))
+        (t.employee && empName && t.employee.toLowerCase().includes(empName)) ||
+        (t.assignedTo && empName && t.assignedTo.toLowerCase().includes(empName))
     );
     const completed = empTasks.filter((t) => t.status === "Completed").length;
     const pending = empTasks.filter((t) => t.status !== "Completed").length;
@@ -57,23 +35,10 @@ const enrichEmployees = async (list) => {
 // GET /api/employees
 export const getAllEmployees = async (req, res) => {
   try {
-    if (mongoose.connection.readyState === 1) {
-      try {
-        const dbEmps = await Employee.find({}).lean();
-        if (dbEmps && dbEmps.length > 0) {
-          const enriched = await enrichEmployees(dbEmps);
-          return res.json({
-            success: true,
-            count: enriched.length,
-            employees: enriched
-          });
-        }
-      } catch (err) {
-        console.warn("getAllEmployees DB error, using synchronized dataset:", err.message);
-      }
-    }
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot fetch employees.")) return;
 
-    const enriched = await enrichEmployees(employeesData);
+    const dbEmps = await Employee.find({}).lean();
+    const enriched = await enrichEmployees(dbEmps);
     res.json({
       success: true,
       count: enriched.length,
@@ -87,14 +52,9 @@ export const getAllEmployees = async (req, res) => {
 // GET /api/employees/:id
 export const getEmployeeById = async (req, res) => {
   try {
-    if (mongoose.connection.readyState === 1) {
-      try {
-        const emp = await Employee.findOne({ $or: [{ id: req.params.id }, { employeeId: req.params.id }] }).lean();
-        if (emp) return res.json({ success: true, employee: emp });
-      } catch (err) {}
-    }
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot fetch employee.")) return;
 
-    const emp = employeesData.find((e) => e.id === req.params.id || e.employeeId === req.params.id);
+    const emp = await Employee.findOne({ $or: [{ id: req.params.id }, { employeeId: req.params.id }] }).lean();
     if (!emp) return res.status(404).json({ success: false, message: "Employee not found" });
 
     res.json({ success: true, employee: emp });
@@ -106,42 +66,79 @@ export const getEmployeeById = async (req, res) => {
 // POST /api/employees
 export const createEmployee = async (req, res) => {
   try {
-    const { name, email, role, department, designation, employeeId, phone, process } = req.body;
+    const { id: requestedId, name, email, role, department, designation, employeeId, phone, process } = req.body;
     if (!name || !email) {
       return res.status(400).json({ success: false, message: "Name and email are required" });
     }
 
-    const count = employeesData.length;
-    const newEmpData = {
-      id: `EMP-${Date.now().toString().slice(-4)}`,
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
-      role: role || "employee",
-      department: department || "Operations",
-      designation: designation || "Staff",
-      employeeId: employeeId || `CDAC-${String(count + 1).padStart(3, "0")}`,
-      phone: phone || "",
-      process: process || "General Operations",
-      status: "Active",
-      joinDate: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
-      assigned: 0,
-      completed: 0,
-      pending: 0
-    };
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot create employee.")) return;
 
-    let newEmp = newEmpData;
-    if (mongoose.connection.readyState === 1) {
-      try {
-        newEmp = await Employee.create(newEmpData);
-      } catch (err) {
-        console.warn("createEmployee DB error:", err.message);
+    const explicitId = typeof requestedId === "string" ? requestedId.trim() : "";
+    const explicitEmpCode = typeof employeeId === "string" ? employeeId.trim().toUpperCase() : "";
+
+    if (explicitId) {
+      const existsInDb = await Employee.exists({ id: explicitId });
+      if (existsInDb) {
+        return res.status(409).json({ success: false, message: `Employee with ID '${explicitId}' already exists.` });
       }
     }
-    employeesData.push(newEmpData);
+    if (explicitEmpCode) {
+      const codeExists = await Employee.exists({ employeeId: explicitEmpCode });
+      if (codeExists) {
+        return res.status(409).json({ success: false, message: `Employee code '${explicitEmpCode}' already exists.` });
+      }
+    }
+
+    const empId = explicitId || (await generateEmployeeId());
+    const empCode = explicitEmpCode || (await generateEmployeeCode());
+
+    let codeLockAcquired = false;
+    let newEmp;
+    try {
+      codeLockAcquired = await acquireUniqueClaim("EMP_CODE", empCode);
+
+      const lockedCodeExists = await Employee.exists({ employeeId: empCode });
+      if (lockedCodeExists) {
+        return res.status(409).json({ success: false, message: `Employee code '${empCode}' already exists.` });
+      }
+
+      const newEmpData = {
+        id: empId,
+        name: name.trim(),
+        email: email.trim().toLowerCase(),
+        role: role || "employee",
+        department: department || "Operations",
+        designation: designation || "Staff",
+        employeeId: empCode,
+        phone: phone || "",
+        process: process || "General Operations",
+        status: "Active",
+        joinDate: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
+        assigned: 0,
+        completed: 0,
+        pending: 0
+      };
+
+      newEmp = await Employee.create(newEmpData);
+      if (explicitId) {
+        await advanceCounterAboveExplicitId("EMP", explicitId, Employee, { regex: /^EMP-(\d+)$/ });
+      }
+      if (explicitEmpCode) {
+        await advanceCounterAboveExplicitId("CDAC", explicitEmpCode, Employee, { field: "employeeId", regex: /^CDAC-(\d+)$/ });
+      }
+    } finally {
+      if (codeLockAcquired) {
+        await releaseUniqueClaim("EMP_CODE", empCode);
+      }
+    }
 
     res.status(201).json({ success: true, employee: newEmp });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    if (isDuplicateKeyError(error)) {
+      return res.status(409).json({ success: false, message: "Employee ID already exists." });
+    }
+    const code = error.statusCode || (error.name === "ValidationError" ? 400 : 500);
+    res.status(code).json({ success: false, message: error.message });
   }
 };
 

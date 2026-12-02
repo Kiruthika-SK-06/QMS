@@ -1,66 +1,43 @@
 import mongoose from "mongoose";
 import { Task } from "../models/Task.js";
-import { Notification } from "../models/Notification.js";
 import { broadcastRealtimeEvent } from "../utils/realtime.js";
-import { tasksData } from "../data/tasks.js";
-import { saveItem, updateItem, deleteItem, recordActivity } from "../config/storageEngine.js";
+import { recordActivity } from "../config/storageEngine.js";
 import { persistNotification } from "../utils/persistNotification.js";
+import { requireDbConnection } from "../config/db.js";
+import { generateTaskId, advanceCounterAboveExplicitId, isDuplicateKeyError } from "../utils/idGenerator.js";
+import { resolveTransitionConflict } from "../utils/workflowTransitions.js";
+
+const VALID_TASK_STATUSES = ["Pending", "In Progress", "Completed"];
+
+const TASK_ALLOWED_FROM = {
+  Pending: ["In Progress"],
+  "In Progress": ["Pending", "Completed"],
+  Completed: ["Pending", "In Progress"]
+};
 
 const logNotification = async (entry) => persistNotification(entry);
 
 // GET /api/tasks
 export const getAllTasks = async (req, res) => {
   try {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot fetch tasks.")) return;
+
     const { employee, process, status } = req.query;
-
-    if (mongoose.connection.readyState === 1) {
-      try {
-        const filter = {};
-        if (employee) {
-          filter.$or = [
-            { employee: { $regex: employee, $options: "i" } },
-            { assignedTo: { $regex: employee, $options: "i" } }
-          ];
-        }
-        if (process && process !== "All") filter.process = { $regex: `^${process}$`, $options: "i" };
-        if (status && status !== "All") filter.status = { $regex: `^${status}$`, $options: "i" };
-
-        const tasks = await Task.find(filter).sort({ createdAt: -1 }).lean();
-        if (tasks && tasks.length > 0) {
-          return res.json({
-            success: true,
-            count: tasks.length,
-            tasks
-          });
-        }
-      } catch (err) {
-        console.warn("getAllTasks DB error, using synchronized tasks:", err.message);
-      }
-    }
-
-    // Dual-mode fallback from persistent tasks dataset
-    let filtered = [...tasksData];
+    const filter = {};
     if (employee) {
-      const empLower = employee.toLowerCase();
-      filtered = filtered.filter(
-        (t) =>
-          (t.employee && t.employee.toLowerCase().includes(empLower)) ||
-          (t.assignedTo && t.assignedTo.toLowerCase().includes(empLower))
-      );
+      filter.$or = [
+        { employee: { $regex: employee, $options: "i" } },
+        { assignedTo: { $regex: employee, $options: "i" } }
+      ];
     }
-    if (process && process !== "All") {
-      const procLower = process.toLowerCase();
-      filtered = filtered.filter((t) => t.process && t.process.toLowerCase() === procLower);
-    }
-    if (status && status !== "All") {
-      const stLower = status.toLowerCase();
-      filtered = filtered.filter((t) => t.status && t.status.toLowerCase() === stLower);
-    }
+    if (process && process !== "All") filter.process = { $regex: `^${process}$`, $options: "i" };
+    if (status && status !== "All") filter.status = { $regex: `^${status}$`, $options: "i" };
 
+    const tasks = await Task.find(filter).sort({ createdAt: -1 }).lean();
     res.json({
       success: true,
-      count: filtered.length,
-      tasks: filtered
+      count: tasks.length,
+      tasks
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -70,15 +47,12 @@ export const getAllTasks = async (req, res) => {
 // GET /api/tasks/:id
 export const getTaskById = async (req, res) => {
   try {
-    if (mongoose.connection.readyState === 1) {
-      try {
-        const task = await Task.findOne({ id: req.params.id }).lean();
-        if (task) return res.json({ success: true, task });
-      } catch (err) { }
-    }
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot fetch task.")) return;
 
-    const task = tasksData.find((t) => t.id === req.params.id);
-    if (!task) return res.status(404).json({ success: false, message: "Task not found in database" });
+    const task = await Task.findOne({ id: req.params.id }).lean();
+    if (!task) {
+      return res.status(404).json({ success: false, message: "Task not found in database" });
+    }
 
     res.json({ success: true, task });
   } catch (error) {
@@ -89,15 +63,25 @@ export const getTaskById = async (req, res) => {
 // POST /api/tasks (Create task in database & log activity)
 export const createTask = async (req, res) => {
   try {
-    const { title, name, process, employee, assignedTo, dueDate, deadline, priority, description, stage } = req.body;
+    const { id: requestedId, title, name, process, employee, assignedTo, dueDate, deadline, priority, description, stage } = req.body;
     const taskTitle = (title || name || "").trim();
 
     if (!taskTitle || !process) {
       return res.status(400).json({ success: false, message: "Task title and process are required" });
     }
 
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot create task.")) return;
+
+    const explicitId = typeof requestedId === "string" ? requestedId.trim() : "";
+    if (explicitId) {
+      const existsInDb = await Task.exists({ id: explicitId });
+      if (existsInDb) {
+        return res.status(409).json({ success: false, message: `Task with ID '${explicitId}' already exists.` });
+      }
+    }
+
     const creatorName = req.user?.name || "Admin";
-    const taskId = `TASK-${String(tasksData.length + 1).padStart(3, "0")}`;
+    const taskId = explicitId || (await generateTaskId());
     const assignee = employee || assignedTo || "Unassigned";
 
     const newTaskData = {
@@ -116,10 +100,12 @@ export const createTask = async (req, res) => {
       description: description || ""
     };
 
-    // Stored in database & persistent file store
-    await saveItem("tasks", newTaskData, Task);
+    const createdTask = await Task.create(newTaskData);
+    if (explicitId) {
+      await advanceCounterAboveExplicitId("TASK", explicitId, Task, { regex: /^TASK-(\d+)$/ });
+    }
+    const createdObj = createdTask.toObject();
 
-    // Stored in Activity / Audit Trail in database
     await recordActivity({
       title: "Task Management",
       text: `Task '${taskTitle}' (${taskId}) created and assigned to ${assignee} in process '${process}'`,
@@ -135,42 +121,76 @@ export const createTask = async (req, res) => {
       targetRole: "all"
     });
 
-    broadcastRealtimeEvent("TASK_CREATED", { action: "CREATED", task: newTaskData });
+    broadcastRealtimeEvent("TASK_CREATED", { action: "CREATED", task: createdObj });
 
-    res.status(201).json({ success: true, message: "Task created and stored in database successfully", task: newTaskData });
+    res.status(201).json({ success: true, message: "Task created and stored in database successfully", task: createdObj });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    if (isDuplicateKeyError(error)) {
+      return res.status(409).json({ success: false, message: "Task ID already exists." });
+    }
+    const code = error.statusCode || (error.name === "ValidationError" ? 400 : 500);
+    res.status(code).json({ success: false, message: error.message });
   }
 };
 
 // PATCH /api/tasks/:id/status (Update task status in database & log activity)
 export const updateTaskStatus = async (req, res) => {
   try {
-    const { status, remarks } = req.body;
-    const memTask = tasksData.find((t) => t.id === req.params.id);
-    if (!memTask) {
-      return res.status(404).json({ success: false, message: "Task not found in database" });
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot update task status.")) return;
+
+    const { status, remarks, expectedStatus } = req.body || {};
+    if (!status || !VALID_TASK_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid task status '${status}'. Allowed: ${VALID_TASK_STATUSES.join(", ")}`
+      });
+    }
+
+    const allowedFrom = TASK_ALLOWED_FROM[status] || [];
+    if (expectedStatus && !allowedFrom.includes(expectedStatus)) {
+      return res.status(409).json({
+        success: false,
+        message: `Invalid task status transition from '${expectedStatus}' to '${status}'.`
+      });
     }
 
     const updates = { status };
     if (remarks) updates.remarks = remarks;
 
-    // Stored in database & persistent file store
-    await updateItem("tasks", "id", memTask.id, updates, Task);
+    const updatedTask = await Task.findOneAndUpdate(
+      {
+        id: req.params.id,
+        status: expectedStatus ? expectedStatus : { $in: allowedFrom }
+      },
+      { $set: updates },
+      { returnDocument: "after" }
+    ).lean();
 
-    // Stored in Activity / Audit Trail in database
+    if (!updatedTask) {
+      return resolveTransitionConflict(
+        res,
+        Task,
+        req.params.id,
+        "Task",
+        (cur) =>
+          cur.status === status
+            ? `Task is already marked as '${status}'. Duplicate transition rejected.`
+            : `Cannot transition task status from '${cur.status}' to '${status}'.`
+      );
+    }
+
     await recordActivity({
       title: "Task Management",
-      text: `Task '${memTask.title || memTask.name}' status updated to '${status}'`,
+      text: `Task '${updatedTask.title || updatedTask.name}' status updated to '${status}'`,
       detail: remarks ? `Remarks: ${remarks}` : `Status transition to ${status}`,
       actor: req.user?.name || "User",
       role: req.user?.role || "user",
       tone: status === "Completed" ? "green" : "blue"
     });
 
-    broadcastRealtimeEvent("TASK_UPDATED", { action: "STATUS_UPDATED", task: memTask });
+    broadcastRealtimeEvent("TASK_UPDATED", { action: "STATUS_UPDATED", task: updatedTask });
 
-    res.json({ success: true, message: "Task status updated in database successfully", task: memTask });
+    res.json({ success: true, message: "Task status updated in database successfully", task: updatedTask });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -179,13 +199,21 @@ export const updateTaskStatus = async (req, res) => {
 // PUT /api/tasks/:id
 export const updateTask = async (req, res) => {
   try {
-    const { title, name, process, employee, assignedTo, dueDate, deadline, priority, status, description } = req.body;
-    const memTask = tasksData.find((t) => t.id === req.params.id);
-    if (!memTask) {
-      return res.status(404).json({ success: false, message: "Task not found in database" });
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot update task.")) return;
+
+    const { title, name, process, employee, assignedTo, dueDate, deadline, priority, status, description } = req.body || {};
+
+    if (status !== undefined && !VALID_TASK_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid task status '${status}'. Allowed: ${VALID_TASK_STATUSES.join(", ")}`
+      });
     }
 
     const updates = {};
+    if (title !== undefined && name !== undefined && title.trim() !== name.trim()) {
+      return res.status(400).json({ success: false, message: "Conflicting task title and name values." });
+    }
     if (title || name) {
       updates.title = (title || name).trim();
       updates.name = updates.title;
@@ -203,40 +231,57 @@ export const updateTask = async (req, res) => {
     if (status) updates.status = status;
     if (description !== undefined) updates.description = description;
 
-    // Update in database & persistent file store
-    await updateItem("tasks", "id", memTask.id, updates, Task);
+    const filter = { id: req.params.id };
+    if (status) {
+      filter.status = { $in: [status, ...(TASK_ALLOWED_FROM[status] || [])] };
+    }
 
-    // Stored in Activity / Audit Trail in database
+    const updatedTask = await Task.findOneAndUpdate(
+      filter,
+      { $set: updates },
+      { returnDocument: "after", runValidators: true }
+    ).lean();
+
+    if (!updatedTask) {
+      return resolveTransitionConflict(
+        res,
+        Task,
+        req.params.id,
+        "Task",
+        (cur) => `Cannot transition task status from '${cur.status}' to '${status}'.`
+      );
+    }
+
     await recordActivity({
       title: "Task Management",
-      text: `Task '${memTask.title || memTask.name}' updated by ${req.user?.name || "User"}`,
+      text: `Task '${updatedTask.title || updatedTask.name}' updated by ${req.user?.name || "User"}`,
       detail: `Updated attributes: ${Object.keys(updates).join(", ")}`,
       actor: req.user?.name || "User",
       tone: "blue"
     });
 
-    broadcastRealtimeEvent("TASK_UPDATED", { action: "UPDATED", task: memTask });
+    broadcastRealtimeEvent("TASK_UPDATED", { action: "UPDATED", task: updatedTask });
 
-    res.json({ success: true, message: "Task updated in database successfully", task: memTask });
+    res.json({ success: true, message: "Task updated in database successfully", task: updatedTask });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    const code = error.name === "ValidationError" ? 400 : 500;
+    res.status(code).json({ success: false, message: error.message });
   }
 };
 
 // DELETE /api/tasks/:id
 export const deleteTask = async (req, res) => {
   try {
-    const memTask = tasksData.find((t) => t.id === req.params.id);
-    if (!memTask) {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot delete task.")) return;
+
+    const deletedTask = await Task.findOneAndDelete({ id: req.params.id }).lean();
+    if (!deletedTask) {
       return res.status(404).json({ success: false, message: "Task not found in database" });
     }
 
-    await deleteItem("tasks", "id", memTask.id, Task);
-
-    // Stored in Activity / Audit Trail in database
     await recordActivity({
       title: "Task Management",
-      text: `Task '${memTask.title || memTask.name}' (${memTask.id}) was deleted from database`,
+      text: `Task '${deletedTask.title || deletedTask.name}' (${deletedTask.id}) was deleted from database`,
       actor: req.user?.name || "Admin",
       tone: "red"
     });

@@ -1,4 +1,6 @@
 // Authentication service communicating directly with QMS Express Backend APIs (MongoDB)
+import { ApiError } from "../utils/apiError";
+
 const API_BASE = "/api/auth";
 const DIRECT_API_BASE = "http://127.0.0.1:5000/api/auth";
 
@@ -79,7 +81,7 @@ export const authService = {
    */
   async getMe(token) {
     const activeToken = token || localStorage.getItem("qms_token");
-    const { ok, data } = await safeFetchAuth("/me", {
+    const { ok, status, data } = await safeFetchAuth("/me", {
       method: "GET",
       headers: {
         Authorization: `Bearer ${activeToken}`
@@ -87,7 +89,11 @@ export const authService = {
     });
 
     if (!ok) {
-      throw new Error(data?.message || "Session expired");
+      throw new ApiError(data?.message || "Session expired", {
+        status: status || 0,
+        code: data?.code || null,
+        data
+      });
     }
 
     return data;

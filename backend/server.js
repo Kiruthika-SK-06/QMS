@@ -19,9 +19,7 @@ import externalAuditRoutes from "./routes/externalAuditRoutes.js";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
 import { connectDB, getDBStatus } from "./config/db.js";
 import { seedDatabase } from "./config/seed.js";
-import { initPersistentStore, syncAllToMongoDB } from "./config/storageEngine.js";
 import { auditActivityLogger } from "./middleware/auditMiddleware.js";
-import * as models from "./models/index.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -38,13 +36,6 @@ try {
 
 // Load environment variables
 dotenv.config();
-
-// Initialize persistent disk storage
-try {
-  initPersistentStore();
-} catch {
-  // Ignore in read-only lambda environments
-}
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -170,7 +161,6 @@ const startServer = async () => {
     const connected = await connectDB();
     if (connected) {
       await seedDatabase();
-      await syncAllToMongoDB(models);
     }
   } catch (err) {
     console.error("Database connection/seeding notice:", err.message);

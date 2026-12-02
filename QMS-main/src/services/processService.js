@@ -1,4 +1,5 @@
 // Process and organizational services for QMS Backend API
+import { parseErrorResponse } from "../utils/apiError";
 
 const getAuthHeaders = (token) => {
   const activeToken = token || (typeof localStorage !== "undefined" ? localStorage.getItem("qms_token") : null);
@@ -11,7 +12,7 @@ export const processService = {
    */
   async fetchProcesses(token) {
     const res = await fetch("/api/processes", { headers: getAuthHeaders(token) });
-    if (!res.ok) throw new Error("Failed to load processes");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to load processes");
     const data = await res.json();
     return data.processes || [];
   },
@@ -21,7 +22,7 @@ export const processService = {
    */
   async fetchHeadOverview(token) {
     const res = await fetch("/api/processes/head-overview", { headers: getAuthHeaders(token) });
-    if (!res.ok) throw new Error("Failed to load management overview");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to load management overview");
     return await res.json();
   },
 
@@ -30,7 +31,7 @@ export const processService = {
    */
   async fetchEmployees(token) {
     const res = await fetch("/api/employees", { headers: getAuthHeaders(token) });
-    if (!res.ok) throw new Error("Failed to load employees");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to load employees");
     const data = await res.json();
     return data.employees || [];
   },
@@ -40,7 +41,7 @@ export const processService = {
    */
   async fetchActivities(limit = 20, token) {
     const res = await fetch(`/api/activities?limit=${limit}`, { headers: getAuthHeaders(token) });
-    if (!res.ok) throw new Error("Failed to load activity log");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to load activity log");
     const data = await res.json();
     return data.activities || [];
   }

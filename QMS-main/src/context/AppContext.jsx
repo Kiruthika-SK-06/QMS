@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { authService } from "../services/authService";
 import { documentService } from "../services/documentService";
 import { taskService } from "../services/taskService";
@@ -6,27 +6,19 @@ import { notificationService } from "../services/notificationService";
 import { processService } from "../services/processService";
 import { userService } from "../services/userService";
 import { dashboardService } from "../services/dashboardService";
-import { mrmService, getStoredMRMs, saveStoredMRMs, sortMRMs } from "../services/mrmService";
-import { auditService, getStoredAudits, saveStoredAudits, sortAudits } from "../services/auditService";
+import { mrmService, sortMRMs } from "../services/mrmService";
+import { auditService, sortAudits } from "../services/auditService";
 import {
   externalAuditService,
-  getStoredExternalAudits,
-  saveStoredExternalAudits,
   sortExternalAudits
 } from "../services/externalAuditService";
-import {
-  initialDocuments,
-  initialTasks,
-  initialNotifications,
-  processes as initialProcesses,
-  employees as initialEmployees,
-  initialUsersList,
-  initialMRMList,
-  initialAuditList,
-  initialExternalAuditList,
-  activities as initialActivities
-} from "../data/mockData";
 import { computeAllProgressDatasets } from "../utils/progressCalculator";
+import {
+  broadcastSyncInvalidation,
+  isAuthExpiredError,
+  isConflictError,
+  subscribeSyncInvalidation
+} from "../utils/apiError";
 
 const roles = {
   Head: "Trust Head",
@@ -84,30 +76,27 @@ export function AppProvider({ children }) {
   });
 
   const [token, setToken] = useState(() => localStorage.getItem("qms_token") || null);
-  const [documents, setDocuments] = useState(() => initialDocuments || []);
-  const [tasks, setTasks] = useState(() => initialTasks || []);
-  const [notifications, setNotifications] = useState(() => initialNotifications || []);
-  const [processes, setProcesses] = useState(() => initialProcesses || []);
-  const [employees, setEmployees] = useState(() => initialEmployees || []);
-  const [usersList, setUsersList] = useState(() => initialUsersList || []);
-  const [mrmList, setMrmList] = useState(() => {
-    const stored = getStoredMRMs();
-    return stored && stored.length > 0 ? sortMRMs(stored) : sortMRMs(initialMRMList || []);
-  });
-  const [auditList, setAuditList] = useState(() => {
-    const stored = getStoredAudits();
-    return stored && stored.length > 0 ? sortAudits(stored) : sortAudits(initialAuditList || []);
-  });
-  const [externalAuditList, setExternalAuditList] = useState(() => {
-    const stored = getStoredExternalAudits();
-    return stored && stored.length > 0 ? sortExternalAudits(stored) : sortExternalAudits(initialExternalAuditList || []);
-  });
-  const [activities, setActivities] = useState(() => initialActivities || []);
+  const [documents, setDocuments] = useState([]);
+  const [tasks, setTasks] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [processes, setProcesses] = useState([]);
+  const [employees, setEmployees] = useState([]);
+  const [usersList, setUsersList] = useState([]);
+  const [mrmList, setMrmList] = useState([]);
+  const [auditList, setAuditList] = useState([]);
+  const [externalAuditList, setExternalAuditList] = useState([]);
+  const [activities, setActivities] = useState([]);
   const [headOverview, setHeadOverview] = useState(null);
   const [dashboardStats, setDashboardStats] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [isRealtimeConnected, setIsRealtimeConnected] = useState(true);
+  const [isRealtimeConnected, setIsRealtimeConnected] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState(() => new Date());
+
+  const refreshInFlightRef = useRef(null);
+  const refreshQueuedRef = useRef(false);
+  const refreshDebounceTimerRef = useRef(null);
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
 
   // Dynamic, database-driven wave datasets calculated from all QMS modules in real-time
   const waveDatasets = useMemo(() => {
@@ -121,133 +110,214 @@ export function AppProvider({ children }) {
     });
   }, [mrmList, auditList, externalAuditList, processes, documents, tasks]);
 
-  // Silent background fetch that updates live data without full-page loading indicators
+  const logout = useCallback(() => {
+    if (refreshDebounceTimerRef.current) {
+      clearTimeout(refreshDebounceTimerRef.current);
+      refreshDebounceTimerRef.current = null;
+    }
+    refreshQueuedRef.current = false;
+    authService.logout();
+    setCurrentUser(null);
+    setToken(null);
+    setIsRealtimeConnected(false);
+    setDocuments([]);
+    setTasks([]);
+    setNotifications([]);
+    setProcesses([]);
+    setEmployees([]);
+    setUsersList([]);
+    setMrmList([]);
+    setAuditList([]);
+    setExternalAuditList([]);
+    setActivities([]);
+    setHeadOverview(null);
+    setDashboardStats(null);
+    localStorage.removeItem("qms_user");
+    localStorage.removeItem("qms_token");
+  }, []);
+
+  // Silent background fetch with in-flight deduplication and single queued follow-up pass
   const silentRefresh = useCallback(async () => {
-    const activeToken = token || (typeof localStorage !== "undefined" ? localStorage.getItem("qms_token") : null);
+    const activeToken =
+      tokenRef.current || (typeof localStorage !== "undefined" ? localStorage.getItem("qms_token") : null);
     if (!activeToken) return;
 
-    try {
-      const [docs, tsks, notifs, procs, emps, acts, headData, liveUsers, liveMRMs, liveAudits, liveExternalAudits, statsData] = await Promise.allSettled([
-        documentService.fetchDocuments({}, activeToken),
-        taskService.fetchTasks({}, activeToken),
-        notificationService.fetchNotifications(activeToken),
-        processService.fetchProcesses(activeToken),
-        processService.fetchEmployees(activeToken),
-        processService.fetchActivities(20, activeToken),
-        processService.fetchHeadOverview(activeToken),
-        userService.fetchUsers(activeToken),
-        mrmService.fetchMRMs(activeToken, currentUser?.role),
-        auditService.fetchAudits(activeToken),
-        externalAuditService.fetchExternalAudits(activeToken, currentUser?.role),
-        dashboardService.getStats(activeToken)
-      ]);
-
-      if (docs.status === "fulfilled" && Array.isArray(docs.value) && docs.value.length > 0) {
-        setDocuments(docs.value);
-      }
-      if (tsks.status === "fulfilled" && Array.isArray(tsks.value) && tsks.value.length > 0) {
-        setTasks(tsks.value);
-      }
-      if (notifs.status === "fulfilled" && Array.isArray(notifs.value?.notifications) && notifs.value.notifications.length > 0) {
-        setNotifications(notifs.value.notifications);
-      }
-      if (procs.status === "fulfilled" && Array.isArray(procs.value) && procs.value.length > 0) {
-        setProcesses(procs.value);
-      }
-      if (emps.status === "fulfilled" && Array.isArray(emps.value) && emps.value.length > 0) {
-        setEmployees(emps.value);
-      }
-      if (acts.status === "fulfilled" && Array.isArray(acts.value) && acts.value.length > 0) {
-        setActivities(acts.value);
-      }
-      if (headData.status === "fulfilled" && headData.value) {
-        setHeadOverview(headData.value);
-      }
-      if (liveUsers.status === "fulfilled" && Array.isArray(liveUsers.value) && liveUsers.value.length > 0) {
-        setUsersList(liveUsers.value);
-      }
-      if (liveMRMs.status === "fulfilled" && Array.isArray(liveMRMs.value) && liveMRMs.value.length > 0) {
-        setMrmList(sortMRMs(liveMRMs.value));
-      }
-      if (liveAudits.status === "fulfilled" && Array.isArray(liveAudits.value) && liveAudits.value.length > 0) {
-        setAuditList(sortAudits(liveAudits.value));
-      }
-      if (liveExternalAudits.status === "fulfilled" && Array.isArray(liveExternalAudits.value) && liveExternalAudits.value.length > 0) {
-        setExternalAuditList(sortExternalAudits(liveExternalAudits.value));
-      }
-      if (statsData.status === "fulfilled" && statsData.value) {
-        setDashboardStats(statsData.value);
-      }
-      setLastSyncTime(new Date());
-    } catch (err) {
-      console.warn("Silent sync notice:", err);
+    if (refreshInFlightRef.current) {
+      refreshQueuedRef.current = true;
+      return refreshInFlightRef.current;
     }
-  }, [token, currentUser?.role]);
+
+    const executeRefresh = async () => {
+      try {
+        const results = await Promise.allSettled([
+          documentService.fetchDocuments({}, activeToken),
+          taskService.fetchTasks({}, activeToken),
+          notificationService.fetchNotifications(activeToken),
+          processService.fetchProcesses(activeToken),
+          processService.fetchEmployees(activeToken),
+          processService.fetchActivities(20, activeToken),
+          processService.fetchHeadOverview(activeToken),
+          userService.fetchUsers(activeToken),
+          mrmService.fetchMRMs(activeToken, currentUser?.role),
+          auditService.fetchAudits(activeToken),
+          externalAuditService.fetchExternalAudits(activeToken, currentUser?.role),
+          dashboardService.getStats(activeToken)
+        ]);
+
+        const authExpired = results.some(
+          (r) => r.status === "rejected" && isAuthExpiredError(r.reason)
+        );
+        if (authExpired) {
+          logout();
+          return;
+        }
+
+        const [
+          docs,
+          tsks,
+          notifs,
+          procs,
+          emps,
+          acts,
+          headData,
+          liveUsers,
+          liveMRMs,
+          liveAudits,
+          liveExternalAudits,
+          statsData
+        ] = results;
+
+        if (docs.status === "fulfilled" && Array.isArray(docs.value)) {
+          setDocuments(docs.value);
+        }
+        if (tsks.status === "fulfilled" && Array.isArray(tsks.value)) {
+          setTasks(tsks.value);
+        }
+        if (notifs.status === "fulfilled" && Array.isArray(notifs.value?.notifications)) {
+          setNotifications(notifs.value.notifications);
+        }
+        if (procs.status === "fulfilled" && Array.isArray(procs.value)) {
+          setProcesses(procs.value);
+        }
+        if (emps.status === "fulfilled" && Array.isArray(emps.value)) {
+          setEmployees(emps.value);
+        }
+        if (acts.status === "fulfilled" && Array.isArray(acts.value)) {
+          setActivities(acts.value);
+        }
+        if (headData.status === "fulfilled" && headData.value) {
+          setHeadOverview(headData.value);
+        }
+        if (liveUsers.status === "fulfilled" && Array.isArray(liveUsers.value)) {
+          setUsersList(liveUsers.value);
+        }
+        if (liveMRMs.status === "fulfilled" && Array.isArray(liveMRMs.value)) {
+          setMrmList(sortMRMs(liveMRMs.value));
+        }
+        if (liveAudits.status === "fulfilled" && Array.isArray(liveAudits.value)) {
+          setAuditList(sortAudits(liveAudits.value));
+        }
+        if (liveExternalAudits.status === "fulfilled" && Array.isArray(liveExternalAudits.value)) {
+          setExternalAuditList(sortExternalAudits(liveExternalAudits.value));
+        }
+        if (statsData.status === "fulfilled" && statsData.value) {
+          setDashboardStats(statsData.value);
+        }
+        setLastSyncTime(new Date());
+      } catch (err) {
+        console.warn("Silent sync notice:", err);
+      } finally {
+        refreshInFlightRef.current = null;
+        if (refreshQueuedRef.current) {
+          refreshQueuedRef.current = false;
+          void silentRefresh();
+        }
+      }
+    };
+
+    const runPromise = executeRefresh();
+    refreshInFlightRef.current = runPromise;
+    return runPromise;
+  }, [currentUser?.role, logout]);
+
+  const scheduleSilentRefresh = useCallback(
+    (delayMs = 200) => {
+      if (refreshDebounceTimerRef.current) {
+        clearTimeout(refreshDebounceTimerRef.current);
+      }
+      refreshDebounceTimerRef.current = setTimeout(() => {
+        refreshDebounceTimerRef.current = null;
+        void silentRefresh();
+      }, delayMs);
+    },
+    [silentRefresh]
+  );
 
   // Initial and manual refresh with loading indicator
   const refreshData = useCallback(async () => {
     setLoading(true);
-    await silentRefresh();
-    setLoading(false);
+    try {
+      await silentRefresh();
+    } finally {
+      setLoading(false);
+    }
   }, [silentRefresh]);
 
-  // Synchronize session and load data on mount or token change
+  // Synchronize session against MongoDB and load data on mount or token change
   useEffect(() => {
-    if (token) {
-      if (!currentUser) {
-        const cached = (() => {
-          try {
-            return JSON.parse(localStorage.getItem("qms_user") || "null");
-          } catch {
-            return null;
-          }
-        })();
+    if (!token) return undefined;
 
-        if (cached) {
-          setCurrentUser(cached);
-        } else {
-          authService
-            .getMe(token)
-            .then((res) => {
-              if (res?.user) {
-                setCurrentUser(res.user);
-                localStorage.setItem("qms_user", JSON.stringify(res.user));
-              }
-            })
-            .catch(() => {
-              // Only clear session if there is truly no user cached at all
-              const stillCached = localStorage.getItem("qms_user");
-              if (!stillCached) {
-                logout();
-              }
-            });
+    let cancelled = false;
+    if (!currentUser) {
+      const cached = (() => {
+        try {
+          return JSON.parse(localStorage.getItem("qms_user") || "null");
+        } catch {
+          return null;
         }
+      })();
+      if (cached) {
+        setCurrentUser(sanitizeUserIdentity(cached));
       }
-      refreshData();
     }
-  }, [token, currentUser?.role]);
 
-  // Real-Time EventSource (SSE) Subscription (local dev) & Live Polling Heartbeat (authenticated only)
+    authService
+      .getMe(token)
+      .then((res) => {
+        if (!cancelled && res?.user) {
+          const clean = sanitizeUserIdentity(res.user);
+          setCurrentUser(clean);
+          localStorage.setItem("qms_user", JSON.stringify(clean));
+        }
+      })
+      .catch((err) => {
+        if (!cancelled && isAuthExpiredError(err)) {
+          logout();
+        }
+      });
+
+    void refreshData();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, currentUser?.role, refreshData, logout]);
+
+  // Real-Time EventSource (localhost) + serverless polling & focus/visibility refresh
   useEffect(() => {
     const activeToken = token || (typeof localStorage !== "undefined" ? localStorage.getItem("qms_token") : null);
-    if (!activeToken) return;
+    if (!activeToken) {
+      setIsRealtimeConnected(false);
+      return undefined;
+    }
 
     let sse = null;
     let heartbeat = null;
-    let sseDebounceTimer = null;
-
-    const debouncedSilentRefresh = () => {
-      if (sseDebounceTimer) clearTimeout(sseDebounceTimer);
-      sseDebounceTimer = setTimeout(() => {
-        silentRefresh();
-      }, 1500);
-    };
 
     const isLocalHost =
       typeof window !== "undefined" &&
       (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
 
-    if (isLocalHost) {
+    if (isLocalHost && typeof EventSource !== "undefined") {
       try {
         sse = new EventSource("/api/realtime/stream");
 
@@ -259,10 +329,10 @@ export function AppProvider({ children }) {
           try {
             const data = JSON.parse(event.data);
             if (data.type !== "HEARTBEAT") {
-              debouncedSilentRefresh();
+              scheduleSilentRefresh(400);
             }
           } catch {
-            debouncedSilentRefresh();
+            scheduleSilentRefresh(400);
           }
         };
 
@@ -272,92 +342,58 @@ export function AppProvider({ children }) {
       } catch {
         setIsRealtimeConnected(false);
       }
+    } else {
+      setIsRealtimeConnected(false);
     }
 
-    // Real-time sync heartbeat backup (throttled to 15s to preserve serverless state)
+    // Serverless-compatible background polling (30s when tab visible)
     heartbeat = setInterval(() => {
-      if (!document.hidden) {
-        silentRefresh();
+      if (typeof document === "undefined" || !document.hidden) {
+        scheduleSilentRefresh(0);
       }
     }, 30000);
 
-    const handleFocus = () => silentRefresh();
+    const handleFocus = () => scheduleSilentRefresh(100);
+    const handleVisibilityChange = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        scheduleSilentRefresh(100);
+      }
+    };
+
     window.addEventListener("focus", handleFocus);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
 
     return () => {
       if (sse) sse.close();
       if (heartbeat) clearInterval(heartbeat);
-      if (sseDebounceTimer) clearTimeout(sseDebounceTimer);
       window.removeEventListener("focus", handleFocus);
-    };
-  }, [silentRefresh]);
-
-  // Instant Cross-Tab Audit & MRM Synchronizer (BroadcastChannel + LocalStorage Event)
-  useEffect(() => {
-    let auditChannel = null;
-    let mrmChannel = null;
-    let externalAuditChannel = null;
-    try {
-      if (typeof BroadcastChannel !== "undefined") {
-        auditChannel = new BroadcastChannel("qms_audit_channel");
-        auditChannel.onmessage = (event) => {
-          if (event.data?.type === "AUDIT_UPDATE" && Array.isArray(event.data.audits)) {
-            setAuditList(sortAudits(event.data.audits));
-          }
-        };
-
-        mrmChannel = new BroadcastChannel("qms_mrm_channel");
-        mrmChannel.onmessage = (event) => {
-          if (event.data?.type === "MRM_UPDATE" && Array.isArray(event.data.mrms)) {
-            setMrmList(sortMRMs(event.data.mrms));
-          }
-        };
-
-        externalAuditChannel = new BroadcastChannel("qms_external_audit_channel");
-        externalAuditChannel.onmessage = (event) => {
-          if (event.data?.type === "EXTERNAL_AUDIT_UPDATE" && Array.isArray(event.data.audits)) {
-            setExternalAuditList(sortExternalAudits(event.data.audits));
-          }
-        };
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
       }
-    } catch (e) {
-      console.warn("BroadcastChannel initialization notice:", e);
-    }
+    };
+  }, [token, scheduleSilentRefresh]);
+
+  // Cross-tab lightweight invalidation (MongoDB remains authoritative) & auth logout sync
+  useEffect(() => {
+    const unsubscribe = subscribeSyncInvalidation(() => {
+      scheduleSilentRefresh(150);
+    });
 
     const handleStorageChange = (e) => {
-      if (e.key === "qms_audits" && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setAuditList(sortAudits(parsed));
-          }
-        } catch {}
-      } else if (e.key === "qms_mrms" && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setMrmList(sortMRMs(parsed));
-          }
-        } catch {}
-      } else if (e.key === "qms_external_audits" && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setExternalAuditList(sortExternalAudits(parsed));
-          }
-        } catch {}
+      if (e.key === "qms_token" && !e.newValue) {
+        logout();
       }
     };
 
     window.addEventListener("storage", handleStorageChange);
 
     return () => {
-      if (auditChannel) auditChannel.close();
-      if (mrmChannel) mrmChannel.close();
-      if (externalAuditChannel) externalAuditChannel.close();
+      unsubscribe();
       window.removeEventListener("storage", handleStorageChange);
     };
-  }, []);
+  }, [scheduleSilentRefresh, logout]);
 
   // Login handler accepting user object and token from backend
   const loginUser = (user, authToken) => {
@@ -377,30 +413,36 @@ export function AppProvider({ children }) {
     }
   };
 
-  // Legacy fallback login handler by role
-  const login = (role) => {
-    const user = users[role];
-    if (user) {
-      loginUser(user, null);
-    }
-  };
-
-  const logout = () => {
-    authService.logout();
-    setCurrentUser(null);
-    setToken(null);
-    localStorage.removeItem("qms_user");
-    localStorage.removeItem("qms_token");
-  };
+  // Shared post-mutation reconciliation & 401/409 error handling
+  const executeSyncedMutation = useCallback(
+    async (entity, action, fn) => {
+      try {
+        const result = await fn();
+        broadcastSyncInvalidation(entity, action);
+        scheduleSilentRefresh(150);
+        return result;
+      } catch (err) {
+        if (isAuthExpiredError(err)) {
+          logout();
+        } else if (isConflictError(err)) {
+          broadcastSyncInvalidation(entity, "CONFLICT");
+          scheduleSilentRefresh(50);
+        }
+        throw err;
+      }
+    },
+    [logout, scheduleSilentRefresh]
+  );
 
   // ==================== USER MANAGEMENT ACTIONS ====================
   const addUser = async (userData) => {
     try {
-      const res = await userService.createUser(userData, token);
-      const createdUser = res?.user || res;
-      setUsersList((prev) => [createdUser, ...prev]);
-      refreshData();
-      return res;
+      return await executeSyncedMutation("user", "CREATED", async () => {
+        const res = await userService.createUser(userData, token);
+        const createdUser = res?.user || res;
+        setUsersList((prev) => [createdUser, ...prev]);
+        return res;
+      });
     } catch (err) {
       console.error("addUser failed:", err);
       throw err;
@@ -409,10 +451,11 @@ export function AppProvider({ children }) {
 
   const updateUser = async (id, userData) => {
     try {
-      const updated = await userService.updateUser(id, userData, token);
-      setUsersList((prev) => prev.map((u) => (u.id === id || u.employeeId === id ? updated : u)));
-      refreshData();
-      return updated;
+      return await executeSyncedMutation("user", "UPDATED", async () => {
+        const updated = await userService.updateUser(id, userData, token);
+        setUsersList((prev) => prev.map((u) => (u.id === id || u.employeeId === id ? updated : u)));
+        return updated;
+      });
     } catch (err) {
       console.error("updateUser failed:", err);
       throw err;
@@ -421,10 +464,11 @@ export function AppProvider({ children }) {
 
   const toggleUserStatus = async (id) => {
     try {
-      const updated = await userService.toggleUserStatus(id, token);
-      setUsersList((prev) => prev.map((u) => (u.id === id || u.employeeId === id ? updated : u)));
-      refreshData();
-      return updated;
+      return await executeSyncedMutation("user", "STATUS_UPDATED", async () => {
+        const updated = await userService.toggleUserStatus(id, token);
+        setUsersList((prev) => prev.map((u) => (u.id === id || u.employeeId === id ? updated : u)));
+        return updated;
+      });
     } catch (err) {
       console.error("toggleUserStatus failed:", err);
       throw err;
@@ -433,10 +477,11 @@ export function AppProvider({ children }) {
 
   const deleteUser = async (id) => {
     try {
-      await userService.deleteUser(id, token);
-      setUsersList((prev) => prev.filter((u) => u.id !== id && u.employeeId !== id));
-      refreshData();
-      return true;
+      return await executeSyncedMutation("user", "DELETED", async () => {
+        await userService.deleteUser(id, token);
+        setUsersList((prev) => prev.filter((u) => u.id !== id && u.employeeId !== id));
+        return true;
+      });
     } catch (err) {
       console.error("deleteUser failed:", err);
       throw err;
@@ -444,33 +489,13 @@ export function AppProvider({ children }) {
   };
 
   // ==================== MRM (MANAGEMENT REVIEW MEETING) ACTIONS ====================
-  // 1. QMS Coordinator plans and schedules meeting -> Immediately visible, passes to Trust Head for Approval
   const addMRM = async (mrmData) => {
     try {
-      const created = await mrmService.createMRM(mrmData, token);
-      setMrmList((prev) => sortMRMs([created, ...prev.filter((m) => m.id !== created.id)]));
-
-      // Associate and update process register for Quality Review & MRM
-      setProcesses((prevProcs) =>
-        prevProcs.map((p) => {
-          if (p.name?.includes("Quality Review") || p.id === "PROC-006") {
-            return { ...p, active: (p.active || 0) + 1 };
-          }
-          return p;
-        })
-      );
-
-      pushNotification(
-        "New MRM Scheduled - Approval Required",
-        `Meeting (${created.id}) for "${created.title}" scheduled for ${created.scheduledDate}. Please review and approve.`,
-        "Head"
-      );
-      pushNotification(
-        "MRM Meeting Scheduled",
-        `Meeting (${created.id}) scheduled and submitted to Trust Head for formal authorization.`,
-        "qm"
-      );
-      return created;
+      return await executeSyncedMutation("mrm", "CREATED", async () => {
+        const created = await mrmService.createMRM(mrmData, token);
+        setMrmList((prev) => sortMRMs([created, ...prev.filter((m) => m.id !== created.id)]));
+        return created;
+      });
     } catch (err) {
       console.error("addMRM failed:", err);
       throw err;
@@ -483,59 +508,39 @@ export function AppProvider({ children }) {
 
   const updateMRM = async (id, data) => {
     try {
-      const updated = await mrmService.updateMRM(id, data, token);
-      setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
-      return updated;
+      return await executeSyncedMutation("mrm", "UPDATED", async () => {
+        const updated = await mrmService.updateMRM(id, data, token);
+        setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
+        return updated;
+      });
     } catch (err) {
       console.error("updateMRM failed:", err);
-      let localUpdated = null;
-      setMrmList((prev) =>
-        prev.map((m) => {
-          if (m.id === id) {
-            localUpdated = { ...m, ...data };
-            return localUpdated;
-          }
-          return m;
-        })
-      );
-      return localUpdated;
+      throw err;
     }
   };
 
   const requestMRMApproval = async (id) => {
     try {
-      const updated = await mrmService.requestApproval(id, token);
-      setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
-      pushNotification(
-        "New MRM Scheduled - Approval Required",
-        `Approval requested for "${updated.title}". Please review and confirm schedule.`,
-        "Head"
-      );
-      return updated;
+      return await executeSyncedMutation("mrm", "SUBMITTED_FOR_APPROVAL", async () => {
+        const updated = await mrmService.requestApproval(id, token);
+        setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
+        return updated;
+      });
     } catch (err) {
       console.error("requestMRMApproval failed:", err);
       throw err;
     }
   };
 
-  // 2. Trust Head Confirms / Approves Schedule -> Passes to QMS Coordinator to dispatch emails
   const approveMRM = async (id, { remarks = "" } = {}) => {
     try {
-      const updated = await mrmService.approveMRM(id, { remarks }, token);
-      if (updated) {
-        setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
-        pushNotification(
-          "MRM Approved by Trust Head",
-          `Trust Head approved the schedule for "${updated.title}". You can now dispatch meeting notifications via email to all stakeholders.`,
-          "qm"
-        );
-        pushNotification(
-          "MRM Schedule Ratified",
-          `Meeting "${updated.title}" approved. Notification dispatched to QMS Coordinator.`,
-          "Head"
-        );
-      }
-      return updated;
+      return await executeSyncedMutation("mrm", "APPROVED", async () => {
+        const updated = await mrmService.approveMRM(id, { remarks }, token);
+        if (updated) {
+          setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
+        }
+        return updated;
+      });
     } catch (err) {
       console.error("approveMRM failed:", err);
       throw err;
@@ -544,16 +549,13 @@ export function AppProvider({ children }) {
 
   const requestChangesMRM = async (id, remarks) => {
     try {
-      const updated = await mrmService.requestChangesMRM(id, { remarks }, token);
-      if (updated) {
-        setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
-        pushNotification(
-          "MRM Changes Requested",
-          `Trust Head requested revisions for "${updated.title}": ${remarks}`,
-          "qm"
-        );
-      }
-      return updated;
+      return await executeSyncedMutation("mrm", "CHANGES_REQUESTED", async () => {
+        const updated = await mrmService.requestChangesMRM(id, { remarks }, token);
+        if (updated) {
+          setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
+        }
+        return updated;
+      });
     } catch (err) {
       console.error("requestChangesMRM failed:", err);
       throw err;
@@ -562,11 +564,13 @@ export function AppProvider({ children }) {
 
   const rejectMRM = async (id, reason) => {
     try {
-      const updated = await mrmService.rejectMRM(id, { reason }, token);
-      if (updated) {
-        setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
-      }
-      return updated;
+      return await executeSyncedMutation("mrm", "REJECTED", async () => {
+        const updated = await mrmService.rejectMRM(id, { reason }, token);
+        if (updated) {
+          setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
+        }
+        return updated;
+      });
     } catch (err) {
       console.error("rejectMRM failed:", err);
       throw err;
@@ -575,45 +579,28 @@ export function AppProvider({ children }) {
 
   const resubmitMRM = async (id, mom, revisionNotes) => {
     try {
-      const updated = await mrmService.resubmitMRM(id, { mom, revisionNotes }, token);
-      if (updated) {
-        setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
-      }
-      return updated;
+      return await executeSyncedMutation("mrm", "RESUBMITTED", async () => {
+        const updated = await mrmService.resubmitMRM(id, { mom, revisionNotes }, token);
+        if (updated) {
+          setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
+        }
+        return updated;
+      });
     } catch (err) {
       console.error("resubmitMRM failed:", err);
       throw err;
     }
   };
 
-  // 3. QMS Coordinator Shares Email Notification to Course Coordinators, Trust Head & Internal Auditor
   const shareMeetingEmail = async (id) => {
     try {
-      const updated = await mrmService.shareMeetingEmail(id, token);
-      if (updated) {
-        setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
-        pushNotification(
-          "Management Review Meeting Notice",
-          `MRM "${updated.title}" scheduled on ${updated.scheduledDate} at ${updated.scheduledTime}. You are cordially invited.`,
-          "owner"
-        );
-        pushNotification(
-          "Management Review Meeting Scheduled",
-          `MRM "${updated.title}" scheduled on ${updated.scheduledDate}. Agenda available for audit review.`,
-          "auditor"
-        );
-        pushNotification(
-          "MRM Notification Dispatched",
-          `Meeting notice for "${updated.title}" emailed to all Course Coordinators, Trust Head, and Internal Auditor.`,
-          "qm"
-        );
-        pushNotification(
-          "MRM Invitation Dispatched",
-          `Meeting notice for "${updated.title}" sent to all stakeholders.`,
-          "Head"
-        );
-      }
-      return updated;
+      return await executeSyncedMutation("mrm", "EMAIL_DISPATCHED", async () => {
+        const updated = await mrmService.shareMeetingEmail(id, token);
+        if (updated) {
+          setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
+        }
+        return updated;
+      });
     } catch (err) {
       console.error("shareMeetingEmail failed:", err);
       throw err;
@@ -624,63 +611,15 @@ export function AppProvider({ children }) {
     return shareMeetingEmail(id);
   };
 
-  // 4. QMS Coordinator Uploads MoM File -> Stored as official Document & Whole Process Completed
   const uploadMoMFile = async (id, momPayload) => {
     try {
-      const updated = await mrmService.uploadMoMFile(id, momPayload, token);
-      if (updated) {
-        setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
-
-        // Upload and store as official Document in Document Management
-        const docId = `DOC-MOM-${updated.id.replace(/[^a-zA-Z0-9]/g, "")}`;
-        const newDoc = {
-          id: docId,
-          title: `Minutes of Meeting: ${updated.title}`,
-          process: updated.process || "Quality Review & MRM",
-          category: "Quality Governance & MRM",
-          type: "Meeting Minutes",
-          version: "1.0",
-          author: currentUser?.name || "QMS Coordinator",
-          authorRole: "QMS Coordinator",
-          updated: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
-          updatedBy: currentUser?.name || "QMS Coordinator",
-          status: "Approved",
-          securityClassification: "Internal Controlled",
-          fileSize: momPayload.fileSize || "2.4 MB",
-          downloadCount: 0,
-          versions: [
-            {
-              version: "1.0",
-              date: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
-              author: currentUser?.name || "QMS Coordinator",
-              status: "Approved",
-              notes: "Official published Minutes of Management Review Meeting."
-            }
-          ]
-        };
-        setDocuments((prevDocs) => [newDoc, ...prevDocs.filter((d) => d.id !== docId)]);
-
-        // Update Quality Review & MRM process in Process Register
-        setProcesses((prevProcs) =>
-          prevProcs.map((p) => {
-            if (p.name?.includes("Quality Review") || p.id === "PROC-006") {
-              return {
-                ...p,
-                completed: (p.completed || 0) + 1,
-                active: Math.max(0, (p.active || 1) - 1)
-              };
-            }
-            return p;
-          })
-        );
-
-        pushNotification(
-          "MRM Completed & MoM Document Published",
-          `Minutes of Meeting for "${updated.title}" has been published and uploaded as an official document. Open for download by all Course Coordinators and Auditors.`,
-          "all"
-        );
-      }
-      return updated;
+      return await executeSyncedMutation("mrm", "MOM_UPLOADED", async () => {
+        const updated = await mrmService.uploadMoMFile(id, momPayload, token);
+        if (updated) {
+          setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
+        }
+        return updated;
+      });
     } catch (err) {
       console.error("uploadMoMFile failed:", err);
       throw err;
@@ -697,11 +636,13 @@ export function AppProvider({ children }) {
 
   const acknowledgeMRM = async (id) => {
     try {
-      const updated = await mrmService.acknowledgeMRM(id, token);
-      if (updated) {
-        setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
-      }
-      return updated;
+      return await executeSyncedMutation("mrm", "ACKNOWLEDGED", async () => {
+        const updated = await mrmService.acknowledgeMRM(id, token);
+        if (updated) {
+          setMrmList((prev) => sortMRMs(prev.map((m) => (m.id === id ? updated : m))));
+        }
+        return updated;
+      });
     } catch (err) {
       console.error("acknowledgeMRM failed:", err);
       return null;
@@ -711,13 +652,11 @@ export function AppProvider({ children }) {
   // ==================== INTERNAL QUALITY AUDIT ACTIONS ====================
   const scheduleAudit = async (payload) => {
     try {
-      const created = await auditService.createAudit(payload, token);
-      setAuditList((prev) => {
-        const next = sortAudits([created, ...prev.filter((a) => a.id !== created.id)]);
-        saveStoredAudits(next);
-        return next;
+      return await executeSyncedMutation("audit", "CREATED", async () => {
+        const created = await auditService.createAudit(payload, token);
+        setAuditList((prev) => sortAudits([created, ...prev.filter((a) => a.id !== created.id)]));
+        return created;
       });
-      return created;
     } catch (err) {
       console.error("scheduleAudit error:", err);
       throw err;
@@ -726,13 +665,11 @@ export function AppProvider({ children }) {
 
   const shareAuditSchedule = async (id) => {
     try {
-      const updated = await auditService.shareSchedule(id, token);
-      setAuditList((prev) => {
-        const next = sortAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)));
-        saveStoredAudits(next);
-        return next;
+      return await executeSyncedMutation("audit", "SCHEDULE_SHARED", async () => {
+        const updated = await auditService.shareSchedule(id, token);
+        setAuditList((prev) => sortAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a))));
+        return updated;
       });
-      return updated;
     } catch (err) {
       console.error("shareAuditSchedule error:", err);
       throw err;
@@ -741,13 +678,11 @@ export function AppProvider({ children }) {
 
   const confirmAuditSchedule = async (id, remarks) => {
     try {
-      const updated = await auditService.confirmSchedule(id, remarks, token);
-      setAuditList((prev) => {
-        const next = sortAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)));
-        saveStoredAudits(next);
-        return next;
+      return await executeSyncedMutation("audit", "SCHEDULE_CONFIRMED", async () => {
+        const updated = await auditService.confirmSchedule(id, remarks, token);
+        setAuditList((prev) => sortAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a))));
+        return updated;
       });
-      return updated;
     } catch (err) {
       console.error("confirmAuditSchedule error:", err);
       throw err;
@@ -756,13 +691,11 @@ export function AppProvider({ children }) {
 
   const submitNoticingSheet = async (id, payload) => {
     try {
-      const updated = await auditService.submitNoticingSheet(id, payload, token);
-      setAuditList((prev) => {
-        const next = sortAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)));
-        saveStoredAudits(next);
-        return next;
+      return await executeSyncedMutation("audit", "NOTICING_SHEET_SUBMITTED", async () => {
+        const updated = await auditService.submitNoticingSheet(id, payload, token);
+        setAuditList((prev) => sortAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a))));
+        return updated;
       });
-      return updated;
     } catch (err) {
       console.error("submitNoticingSheet error:", err);
       throw err;
@@ -771,13 +704,11 @@ export function AppProvider({ children }) {
 
   const shareNCDocs = async (id, payload) => {
     try {
-      const updated = await auditService.shareNCDocs(id, payload, token);
-      setAuditList((prev) => {
-        const next = sortAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)));
-        saveStoredAudits(next);
-        return next;
+      return await executeSyncedMutation("audit", "NC_DOCS_SHARED", async () => {
+        const updated = await auditService.shareNCDocs(id, payload, token);
+        setAuditList((prev) => sortAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a))));
+        return updated;
       });
-      return updated;
     } catch (err) {
       console.error("shareNCDocs error:", err);
       throw err;
@@ -786,13 +717,11 @@ export function AppProvider({ children }) {
 
   const submitAuditeeClosure = async (id, payload) => {
     try {
-      const updated = await auditService.auditeeClose(id, payload, token);
-      setAuditList((prev) => {
-        const next = sortAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)));
-        saveStoredAudits(next);
-        return next;
+      return await executeSyncedMutation("audit", "AUDITEE_CLOSED", async () => {
+        const updated = await auditService.auditeeClose(id, payload, token);
+        setAuditList((prev) => sortAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a))));
+        return updated;
       });
-      return updated;
     } catch (err) {
       console.error("submitAuditeeClosure error:", err);
       throw err;
@@ -801,13 +730,11 @@ export function AppProvider({ children }) {
 
   const finalCloseAudit = async (id, remarks) => {
     try {
-      const updated = await auditService.finalCloseAudit(id, remarks, token);
-      setAuditList((prev) => {
-        const next = sortAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)));
-        saveStoredAudits(next);
-        return next;
+      return await executeSyncedMutation("audit", "FINAL_CLOSED", async () => {
+        const updated = await auditService.finalCloseAudit(id, remarks, token);
+        setAuditList((prev) => sortAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a))));
+        return updated;
       });
-      return updated;
     } catch (err) {
       console.error("finalCloseAudit error:", err);
       throw err;
@@ -815,145 +742,83 @@ export function AppProvider({ children }) {
   };
 
   // ==================== EXTERNAL QUALITY AUDIT (ISO 9001:2015) ACTIONS ====================
-  // Constraint: External Auditor has no login or dashboard.
-  // All communication is via email with QMS Coordinator. QMS Coordinator initiates all system workflows.
-
-  // 1. QMS Coordinator logs incoming External Audit schedule received via email
   const logExternalAuditSchedule = async (payload) => {
     try {
-      const logFn = externalAuditService.logReceivedSchedule || externalAuditService.logSchedule;
-      const created = await logFn.call(externalAuditService, payload, token);
-      setExternalAuditList((prev) => {
-        const next = sortExternalAudits([created, ...prev.filter((a) => a.id !== created.id)]);
-        saveStoredExternalAudits(next);
-        return next;
+      return await executeSyncedMutation("externalAudit", "CREATED", async () => {
+        const logFn = externalAuditService.logReceivedSchedule || externalAuditService.logSchedule;
+        const created = await logFn.call(externalAuditService, payload, token);
+        setExternalAuditList((prev) => sortExternalAudits([created, ...prev.filter((a) => a.id !== created.id)]));
+        return created;
       });
-      pushNotification(
-        "External Audit Schedule Received",
-        `External Auditor (${created.leadAuditor?.name || "Lead Auditor"}) sent schedule for "${created.title}". Ready to share to Course Coordinators, Trust Head, and Internal Auditor.`,
-        "qm"
-      );
-      return created;
     } catch (err) {
       console.error("logExternalAuditSchedule error:", err);
       throw err;
     }
   };
 
-  // 2. QMS Coordinator shares received email & schedule to Course Coordinators, Trust Head, and Internal Auditor
   const shareExternalAuditSchedule = async (id, { noticeSubject, noticeMessage } = {}) => {
     try {
-      const shareFn = externalAuditService.shareScheduleToAll || externalAuditService.shareSchedule;
-      const updated = await shareFn.call(externalAuditService, id, { noticeSubject, noticeMessage }, token);
-      if (updated) {
-        setExternalAuditList((prev) => {
-          const next = sortExternalAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)));
-          saveStoredExternalAudits(next);
-          return next;
-        });
-
-        // Push notification to all Course Coordinators, Trust Head, and Internal Auditor
-        pushNotification(
-          "Official External Audit Scheduled",
-          `ISO 9001:2015 External Audit scheduled on ${updated.scheduledDate} at ${updated.scheduledTime} by ${updated.externalAgency}. Please prepare course files & compliance folders.`,
-          "Head"
-        );
-        pushNotification(
-          "Official External Audit Scheduled",
-          `ISO 9001:2015 External Audit scheduled on ${updated.scheduledDate} at ${updated.scheduledTime} by ${updated.externalAgency}. Please prepare course files & compliance folders.`,
-          "owner"
-        );
-        pushNotification(
-          "Official External Audit Scheduled",
-          `ISO 9001:2015 External Audit scheduled on ${updated.scheduledDate} at ${updated.scheduledTime} by ${updated.externalAgency}. Quality inspection alignment required.`,
-          "auditor"
-        );
-      }
-      return updated;
+      return await executeSyncedMutation("externalAudit", "SHARED", async () => {
+        const shareFn = externalAuditService.shareScheduleToAll || externalAuditService.shareSchedule;
+        const updated = await shareFn.call(externalAuditService, id, { noticeSubject, noticeMessage }, token);
+        if (updated) {
+          setExternalAuditList((prev) =>
+            sortExternalAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)))
+          );
+        }
+        return updated;
+      });
     } catch (err) {
       console.error("shareExternalAuditSchedule error:", err);
       throw err;
     }
   };
 
-  // 3. QMS Coordinator uploads NC document received from External Auditor and shares to Course Coordinators ONLY
   const uploadExternalAuditNCDocs = async (id, ncData) => {
     try {
-      const updated = await externalAuditService.uploadNCDocs(id, ncData, token);
-      if (updated) {
-        setExternalAuditList((prev) => {
-          const next = sortExternalAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)));
-          saveStoredExternalAudits(next);
-          return next;
-        });
-
-        // User requirement: Share NC docs to Course Coordinators ONLY
-        pushNotification(
-          "External Audit NC Document Issued",
-          `External Auditor Non-Conformance document uploaded for "${updated.title}". Please review findings and complete Corrective Action Plan.`,
-          "owner"
-        );
-      }
-      return updated;
+      return await executeSyncedMutation("externalAudit", "NC_UPLOADED", async () => {
+        const updated = await externalAuditService.uploadNCDocs(id, ncData, token);
+        if (updated) {
+          setExternalAuditList((prev) =>
+            sortExternalAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)))
+          );
+        }
+        return updated;
+      });
     } catch (err) {
       console.error("uploadExternalAuditNCDocs error:", err);
       throw err;
     }
   };
 
-  // 4. Course Coordinator downloads scanned NC docs and closes NC resolution
   const closeCourseCoordinatorNC = async (id, resolutionData = {}) => {
     try {
-      const updated = await externalAuditService.closeCourseCoordinatorNC(id, resolutionData, token);
-      if (updated) {
-        setExternalAuditList((prev) => {
-          const next = sortExternalAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)));
-          saveStoredExternalAudits(next);
-          return next;
-        });
-
-        pushNotification(
-          "External Audit NC Closed by Course Coordinator",
-          `Course Coordinator closed NC findings for "${updated.title}". Awaiting External Auditor approval (via email or direct office visit).`,
-          "qm"
-        );
-      }
-      return updated;
+      return await executeSyncedMutation("externalAudit", "NC_CLOSED", async () => {
+        const updated = await externalAuditService.closeCourseCoordinatorNC(id, resolutionData, token);
+        if (updated) {
+          setExternalAuditList((prev) =>
+            sortExternalAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)))
+          );
+        }
+        return updated;
+      });
     } catch (err) {
       console.error("closeCourseCoordinatorNC error:", err);
       throw err;
     }
   };
 
-  // 5. External Auditor approves & QMS Coordinator closes entire process
   const closeExternalAuditProcess = async (id, closureData = {}) => {
     try {
-      const updated = await externalAuditService.closeExternalAudit(id, closureData, token);
-      if (updated) {
-        setExternalAuditList((prev) => {
-          const next = sortExternalAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)));
-          saveStoredExternalAudits(next);
-          return next;
-        });
-
-        const certNum = updated.externalAuditorApproval?.certificateNumber || "ISO-9001:2015";
-        pushNotification(
-          "External Audit Successfully Closed - ISO 9001 Certified!",
-          `External Auditor approved "${updated.title}" with Certificate ${certNum}. The entire process is officially closed by QMS Coordinator.`,
-          "Head"
-        );
-        pushNotification(
-          "External Audit Successfully Closed - ISO 9001 Certified!",
-          `External Auditor approved "${updated.title}" with Certificate ${certNum}. The entire process is officially closed by QMS Coordinator.`,
-          "owner"
-        );
-        pushNotification(
-          "External Audit Successfully Closed - ISO 9001 Certified!",
-          `External Auditor approved "${updated.title}" with Certificate ${certNum}. The entire process is officially closed by QMS Coordinator.`,
-          "auditor"
-        );
-      }
-      return updated;
+      return await executeSyncedMutation("externalAudit", "FINAL_CLOSED", async () => {
+        const updated = await externalAuditService.closeExternalAudit(id, closureData, token);
+        if (updated) {
+          setExternalAuditList((prev) =>
+            sortExternalAudits(prev.map((a) => (a.id === id ? { ...a, ...updated } : a)))
+          );
+        }
+        return updated;
+      });
     } catch (err) {
       console.error("closeExternalAuditProcess error:", err);
       throw err;
@@ -963,64 +828,62 @@ export function AppProvider({ children }) {
   // ==================== TASK & DOCUMENT ACTIONS ====================
   const addTask = async (taskData) => {
     try {
-      const created = await taskService.createTask(taskData, token);
-      setTasks((items) => [created, ...items]);
-      refreshData();
-      return created;
+      return await executeSyncedMutation("task", "CREATED", async () => {
+        const created = await taskService.createTask(taskData, token);
+        setTasks((items) => [created, ...items]);
+        return created;
+      });
     } catch (err) {
-      console.error("addTask failed, falling back to local:", err);
-      const fallbackTask = {
-        ...taskData,
-        id: `TASK-${String(tasks.length + 1).padStart(3, "0")}`,
-        assigned: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
-        status: "Pending"
-      };
-      setTasks((items) => [fallbackTask, ...items]);
-      return fallbackTask;
+      console.error("addTask failed:", err);
+      throw err;
     }
   };
 
   const updateTaskStatus = async (id, status) => {
     try {
-      const updated = await taskService.updateTaskStatus(id, status, token);
-      setTasks((items) => items.map((t) => (t.id === id ? updated : t)));
-      refreshData();
-      return updated;
+      return await executeSyncedMutation("task", "STATUS_UPDATED", async () => {
+        const updated = await taskService.updateTaskStatus(id, status, token);
+        setTasks((items) => items.map((t) => (t.id === id ? updated : t)));
+        return updated;
+      });
     } catch (err) {
-      console.error("updateTaskStatus failed, falling back to local:", err);
-      setTasks((items) => items.map((t) => (t.id === id ? { ...t, status } : t)));
+      console.error("updateTaskStatus failed:", err);
+      throw err;
     }
   };
 
   const updateTask = async (id, taskData) => {
     try {
-      const updated = await taskService.updateTask(id, taskData, token);
-      setTasks((items) => items.map((t) => (t.id === id ? updated : t)));
-      refreshData();
-      return updated;
+      return await executeSyncedMutation("task", "UPDATED", async () => {
+        const updated = await taskService.updateTask(id, taskData, token);
+        setTasks((items) => items.map((t) => (t.id === id ? updated : t)));
+        return updated;
+      });
     } catch (err) {
-      console.error("updateTask failed, falling back to local:", err);
-      setTasks((items) => items.map((t) => (t.id === id ? { ...t, ...taskData } : t)));
+      console.error("updateTask failed:", err);
+      throw err;
     }
   };
 
   const deleteTask = async (id) => {
     try {
-      await taskService.deleteTask(id, token);
-      setTasks((items) => items.filter((t) => t.id !== id));
-      refreshData();
+      await executeSyncedMutation("task", "DELETED", async () => {
+        await taskService.deleteTask(id, token);
+        setTasks((items) => items.filter((t) => t.id !== id));
+      });
     } catch (err) {
       console.error("deleteTask failed:", err);
-      setTasks((items) => items.filter((t) => t.id !== id));
+      throw err;
     }
   };
 
   const createDocument = async (docData) => {
     try {
-      const created = await documentService.createDocument(docData, token);
-      setDocuments((items) => [created, ...items]);
-      refreshData();
-      return created;
+      return await executeSyncedMutation("document", "CREATED", async () => {
+        const created = await documentService.createDocument(docData, token);
+        setDocuments((items) => [created, ...items]);
+        return created;
+      });
     } catch (err) {
       console.error("createDocument failed:", err);
       throw err;
@@ -1029,10 +892,11 @@ export function AppProvider({ children }) {
 
   const uploadDocumentWithFile = async (formData) => {
     try {
-      const created = await documentService.uploadDocumentWithFile(formData, token);
-      setDocuments((items) => [created, ...items]);
-      silentRefresh();
-      return created;
+      return await executeSyncedMutation("document", "UPLOADED", async () => {
+        const created = await documentService.uploadDocumentWithFile(formData, token);
+        setDocuments((items) => [created, ...items]);
+        return created;
+      });
     } catch (err) {
       console.error("uploadDocumentWithFile failed:", err);
       throw err;
@@ -1041,49 +905,27 @@ export function AppProvider({ children }) {
 
   const addVersion = async (id, notes = "") => {
     try {
-      const updated = await documentService.createVersion(id, notes, token);
-      setDocuments((items) => items.map((doc) => (doc.id === id ? updated : doc)));
-      refreshData();
-      return updated;
+      return await executeSyncedMutation("document", "VERSION_CREATED", async () => {
+        const updated = await documentService.createVersion(id, notes, token);
+        setDocuments((items) => items.map((doc) => (doc.id === id ? updated : doc)));
+        return updated;
+      });
     } catch (err) {
-      console.error("addVersion failed, falling back to local:", err);
-      setDocuments((items) =>
-        items.map((document) => {
-          if (document.id !== id) return document;
-          const nextVersion = `${(parseFloat(document.version) + 1.0).toFixed(1)}`;
-          const dateStr = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
-          return {
-            ...document,
-            version: nextVersion,
-            updated: dateStr,
-            updatedBy: currentUser?.name || "Course Coordinator",
-            status: "Draft",
-            versions: [
-              {
-                version: nextVersion,
-                date: dateStr,
-                author: currentUser?.name || "Course Coordinator",
-                status: "Current"
-              },
-              ...document.versions.map((v) => ({ ...v, status: "Archived" }))
-            ]
-          };
-        })
-      );
+      console.error("addVersion failed:", err);
+      throw err;
     }
   };
 
   const updateDocumentStatus = async (id, status, comments = "") => {
     try {
-      const updated = await documentService.updateDocumentStatus(id, status, comments, token);
-      setDocuments((items) => items.map((doc) => (doc.id === id ? updated : doc)));
-      refreshData();
-      return updated;
+      return await executeSyncedMutation("document", "STATUS_UPDATED", async () => {
+        const updated = await documentService.updateDocumentStatus(id, status, comments, token);
+        setDocuments((items) => items.map((doc) => (doc.id === id ? updated : doc)));
+        return updated;
+      });
     } catch (err) {
-      console.error("updateDocumentStatus failed, falling back to local:", err);
-      setDocuments((items) =>
-        items.map((document) => (document.id === id ? { ...document, status, reviewComments: comments } : document))
-      );
+      console.error("updateDocumentStatus failed:", err);
+      throw err;
     }
   };
 
@@ -1093,61 +935,58 @@ export function AppProvider({ children }) {
 
   const deleteDocument = async (id) => {
     try {
-      await documentService.deleteDocument(id, token);
-      setDocuments((items) => items.filter((d) => d.id !== id));
-      refreshData();
+      await executeSyncedMutation("document", "DELETED", async () => {
+        await documentService.deleteDocument(id, token);
+        setDocuments((items) => items.filter((d) => d.id !== id));
+      });
     } catch (err) {
       console.error("deleteDocument failed:", err);
-      setDocuments((items) => items.filter((d) => d.id !== id));
+      throw err;
     }
   };
 
   const updateDocument = async (id, docData) => {
     try {
-      const updated = await documentService.updateDocument(id, docData, token);
-      setDocuments((items) => items.map((doc) => (doc.id === id ? updated : doc)));
-      refreshData();
-      return updated;
+      return await executeSyncedMutation("document", "UPDATED", async () => {
+        const updated = await documentService.updateDocument(id, docData, token);
+        setDocuments((items) => items.map((doc) => (doc.id === id ? updated : doc)));
+        return updated;
+      });
     } catch (err) {
-      console.error("updateDocument failed, falling back to local:", err);
-      setDocuments((items) =>
-        items.map((doc) => (doc.id === id ? { ...doc, ...docData } : doc))
-      );
+      console.error("updateDocument failed:", err);
+      throw err;
     }
   };
 
   const markNotificationRead = async (id) => {
     try {
-      await notificationService.markRead(id);
+      await notificationService.markRead(id, token);
       setNotifications((items) =>
         items.map((n) => (n.id === id ? { ...n, read: true } : n))
       );
-    } catch {
-      setNotifications((items) =>
-        items.map((n) => (n.id === id ? { ...n, read: true } : n))
-      );
+      broadcastSyncInvalidation("notification", "READ");
+    } catch (err) {
+      if (isAuthExpiredError(err)) logout();
+      console.error("markNotificationRead failed:", err);
+      throw err;
     }
   };
 
   const markAllNotificationsRead = async () => {
     try {
-      await notificationService.markAllRead();
+      await notificationService.markAllRead(token);
       setNotifications((items) => items.map((n) => ({ ...n, read: true })));
-    } catch {
-      setNotifications((items) => items.map((n) => ({ ...n, read: true })));
+      broadcastSyncInvalidation("notification", "READ_ALL");
+    } catch (err) {
+      if (isAuthExpiredError(err)) logout();
+      console.error("markAllNotificationsRead failed:", err);
+      throw err;
     }
   };
 
-  const pushNotification = (title, text, targetRole = "all") => {
-    const notif = {
-      id: Date.now(),
-      title,
-      text,
-      time: "Just now",
-      read: false,
-      targetRole
-    };
-    setNotifications((prev) => [notif, ...prev]);
+  // Compatibility wrapper: server-persisted notifications are synced from MongoDB
+  const pushNotification = () => {
+    scheduleSilentRefresh(100);
   };
 
   return (
@@ -1179,7 +1018,6 @@ export function AppProvider({ children }) {
         activities,
         headOverview,
         loading,
-        login,
         loginUser,
         logout,
         addUser,

@@ -1,4 +1,6 @@
 // Document service for QMS Backend API
+import { parseErrorResponse } from "../utils/apiError";
+
 const API_BASE = "/api/documents";
 
 const getAuthHeaders = (token, extra = {}) => {
@@ -19,8 +21,8 @@ export const documentService = {
     const res = await fetch(url, {
       headers: getAuthHeaders(token)
     });
-    if (!res.ok) throw new Error("Failed to load documents");
-    const data = await res.json();
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to load documents");
+    const data = await res.json().catch(() => ({}));
     return data.documents || [];
   },
 
@@ -31,7 +33,7 @@ export const documentService = {
     const res = await fetch(`${API_BASE}/${id}`, {
       headers: getAuthHeaders(token)
     });
-    if (!res.ok) throw new Error("Failed to load document");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to load document");
     return await res.json();
   },
 
@@ -41,14 +43,11 @@ export const documentService = {
   async createDocument(docData, token) {
     const res = await fetch(API_BASE, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
+      headers: getAuthHeaders(token, { "Content-Type": "application/json" }),
       body: JSON.stringify(docData)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to create document");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to create document");
+    const data = await res.json().catch(() => ({}));
     return data.document;
   },
 
@@ -58,13 +57,11 @@ export const documentService = {
   async uploadDocumentWithFile(formData, token) {
     const res = await fetch(`${API_BASE}/upload`, {
       method: "POST",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
+      headers: getAuthHeaders(token),
       body: formData
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to upload document file");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to upload document file");
+    const data = await res.json().catch(() => ({}));
     return data.document;
   },
 
@@ -74,13 +71,11 @@ export const documentService = {
   async uploadVersionWithFile(id, formData, token) {
     const res = await fetch(`${API_BASE}/${id}/versions/upload`, {
       method: "POST",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
+      headers: getAuthHeaders(token),
       body: formData
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to upload new version file");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to upload new version file");
+    const data = await res.json().catch(() => ({}));
     return data.document;
   },
 
@@ -90,14 +85,11 @@ export const documentService = {
   async createVersion(id, notes = "", token) {
     const res = await fetch(`${API_BASE}/${id}/versions`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
+      headers: getAuthHeaders(token, { "Content-Type": "application/json" }),
       body: JSON.stringify({ notes })
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to create new version");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to create new version");
+    const data = await res.json().catch(() => ({}));
     return data.document;
   },
 
@@ -107,14 +99,11 @@ export const documentService = {
   async updateDocumentStatus(id, status, comments = "", token) {
     const res = await fetch(`${API_BASE}/${id}/status`, {
       method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
+      headers: getAuthHeaders(token, { "Content-Type": "application/json" }),
       body: JSON.stringify({ status, comments })
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to update status");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to update status");
+    const data = await res.json().catch(() => ({}));
     return data.document;
   },
 
@@ -124,12 +113,10 @@ export const documentService = {
   async deleteDocument(id, token) {
     const res = await fetch(`${API_BASE}/${id}`, {
       method: "DELETE",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      }
+      headers: getAuthHeaders(token)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to delete document");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to delete document");
+    const data = await res.json().catch(() => ({}));
     return data.document;
   },
 
@@ -139,14 +126,11 @@ export const documentService = {
   async updateDocument(id, docData, token) {
     const res = await fetch(`${API_BASE}/${id}`, {
       method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
+      headers: getAuthHeaders(token, { "Content-Type": "application/json" }),
       body: JSON.stringify(docData)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to update document");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to update document");
+    const data = await res.json().catch(() => ({}));
     return data.document;
   },
 
@@ -158,7 +142,7 @@ export const documentService = {
       headers: getAuthHeaders(token)
     });
     if (!res.ok) {
-      throw new Error("Unauthorized or failed to download document");
+      throw await parseErrorResponse(res, "Unauthorized or failed to download document");
     }
     const blob = await res.blob();
     const disposition = res.headers.get("Content-Disposition") || "";

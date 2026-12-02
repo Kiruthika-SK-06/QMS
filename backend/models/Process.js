@@ -18,10 +18,18 @@ const processSchema = new mongoose.Schema(
     complianceScore: { type: Number, default: 100 },
     target: { type: String },
     description: { type: String },
-    lastAuditDate: { type: String }
+    lastAuditDate: { type: String },
+    createdBy: { type: String, default: "" },
+    updatedBy: { type: String, default: "" },
+    isArchived: { type: Boolean, default: false },
+    archivedAt: { type: Date, default: null },
+    archivedBy: { type: String, default: "" }
   },
   { timestamps: true }
 );
+
+processSchema.index({ name: 1 });
+processSchema.index({ status: 1, isArchived: 1 });
 
 export const Process = mongoose.models.Process || mongoose.model("Process", processSchema);
 export default Process;

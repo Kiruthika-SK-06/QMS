@@ -1,4 +1,6 @@
 // Notification service for QMS Backend API
+import { parseErrorResponse } from "../utils/apiError";
+
 const API_BASE = "/api/notifications";
 
 const getAuthHeaders = (token) => {
@@ -14,7 +16,7 @@ export const notificationService = {
     const res = await fetch(API_BASE, {
       headers: getAuthHeaders(token)
     });
-    if (!res.ok) throw new Error("Failed to load notifications");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to load notifications");
     const data = await res.json();
     return {
       notifications: data.notifications || [],
@@ -30,7 +32,7 @@ export const notificationService = {
       method: "PATCH",
       headers: getAuthHeaders(token)
     });
-    if (!res.ok) throw new Error("Failed to mark notification as read");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to mark notification as read");
     const data = await res.json();
     return data.notification;
   },
@@ -43,7 +45,7 @@ export const notificationService = {
       method: "POST",
       headers: getAuthHeaders(token)
     });
-    if (!res.ok) throw new Error("Failed to mark all as read");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to mark all as read");
     return await res.json();
   }
 };

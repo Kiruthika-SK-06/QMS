@@ -21,6 +21,7 @@ export default function TaskTable({ items = [] }) {
       setSelectedTask((prev) => (prev ? { ...prev, status: newStatus } : null));
     } catch (err) {
       console.error("Error updating task status:", err);
+      alert(err.message || "Failed to update task status");
     } finally {
       setUpdating(false);
     }

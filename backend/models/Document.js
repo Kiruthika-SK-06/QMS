@@ -10,7 +10,9 @@ const versionSchema = new mongoose.Schema(
     notes: { type: String },
     changeLog: { type: String },
     fileUrl: { type: String },
-    fileSize: { type: String }
+    fileName: { type: String },
+    fileSize: { type: String },
+    mimeType: { type: String }
   },
   { _id: false }
 );
@@ -40,10 +42,19 @@ const documentSchema = new mongoose.Schema(
     mimeType: { type: String, default: "" },
     storagePath: { type: String, default: "" },
     versions: [versionSchema],
-    metadata: { type: mongoose.Schema.Types.Mixed, default: {} }
+    metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
+    createdBy: { type: String, default: "" },
+    isArchived: { type: Boolean, default: false },
+    archivedAt: { type: Date, default: null },
+    archivedBy: { type: String, default: "" }
   },
   { timestamps: true }
 );
+
+documentSchema.index({ process: 1, status: 1 });
+documentSchema.index({ status: 1, updatedAt: -1 });
+documentSchema.index({ type: 1 });
+documentSchema.index({ isArchived: 1 });
 
 // Pre-validate synchronization hook so title/name and version aliases satisfy validation
 documentSchema.pre("validate", async function () {

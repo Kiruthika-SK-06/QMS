@@ -24,13 +24,17 @@ import { notificationsData } from "../data/notifications.js";
 import { employeesData } from "../data/employees.js";
 import { activitiesData } from "../data/activities.js";
 
+/**
+ * Seeds initial QMS collections in MongoDB ONLY when empty, never mutating
+ * populated collections or maintaining runtime in-memory array caches.
+ */
 export const seedDatabase = async () => {
   if (mongoose.connection.readyState !== 1) {
     return false;
   }
 
   try {
-    // 1. Seed or Sync Users
+    // 1. Seed Users only if missing
     const userCount = await User.countDocuments();
     if (userCount === 0 && Array.isArray(dummyUsers)) {
       const usersToInsert = await Promise.all(
@@ -47,7 +51,6 @@ export const seedDatabase = async () => {
       await User.insertMany(usersToInsert);
       console.log(`✅ Seeded ${usersToInsert.length} controlled users with bcrypt hashed passwords into MongoDB`);
     } else {
-      // Ensure all core role accounts exist in MongoDB
       for (const u of dummyUsers) {
         const existing = await User.findOne({
           $or: [{ email: u.email }, { username: u.username }]
@@ -68,134 +71,31 @@ export const seedDatabase = async () => {
           await existing.save();
         }
       }
-
-      const dbUsers = await User.find({}).lean();
-      if (dbUsers.length > 0) {
-        dummyUsers.length = 0;
-        dummyUsers.push(...dbUsers);
-      }
     }
 
-    // 2. Seed or Sync Documents
-    const docCount = await Document.countDocuments();
-    if (docCount === 0 && Array.isArray(documentsData)) {
-      await Document.insertMany(documentsData);
-      console.log(`✅ Seeded ${documentsData.length} documents into MongoDB`);
-    } else {
-      const dbDocs = await Document.find({}).lean();
-      if (dbDocs.length > 0) {
-        documentsData.length = 0;
-        documentsData.push(...dbDocs);
-      }
-    }
+    // 2. Seed each collection strictly if empty
+    const collections = [
+      [Document, documentsData, "documents"],
+      [Task, tasksData, "tasks"],
+      [Process, processesData, "processes"],
+      [MRM, mrmData, "MRM records"],
+      [Audit, auditData, "internal audit records"],
+      [ExternalAudit, externalAuditData, "external audit records"],
+      [Notification, notificationsData, "notifications"],
+      [Employee, employeesData, "employees"],
+      [Activity, activitiesData, "activities"]
+    ];
 
-    // 3. Seed or Sync Tasks
-    const taskCount = await Task.countDocuments();
-    if (taskCount === 0 && Array.isArray(tasksData)) {
-      await Task.insertMany(tasksData);
-      console.log(`✅ Seeded ${tasksData.length} tasks into MongoDB`);
-    } else {
-      const dbTasks = await Task.find({}).lean();
-      if (dbTasks.length > 0) {
-        tasksData.length = 0;
-        tasksData.push(...dbTasks);
-      }
-    }
-
-    // 4. Seed or Sync Processes
-    const procCount = await Process.countDocuments();
-    if (procCount === 0 && Array.isArray(processesData)) {
-      await Process.insertMany(processesData);
-      console.log(`✅ Seeded ${processesData.length} processes into MongoDB`);
-    } else {
-      const dbProcs = await Process.find({}).lean();
-      if (dbProcs.length > 0) {
-        processesData.length = 0;
-        processesData.push(...dbProcs);
-      }
-    }
-
-    // 5. Seed or Sync MRMs
-    const mrmCount = await MRM.countDocuments();
-    if (mrmCount === 0 && Array.isArray(mrmData)) {
-      await MRM.insertMany(mrmData);
-      console.log(`✅ Seeded ${mrmData.length} MRM records into MongoDB`);
-    } else {
-      const dbMrms = await MRM.find({}).lean();
-      if (dbMrms.length > 0) {
-        mrmData.length = 0;
-        mrmData.push(...dbMrms);
-      }
-    }
-
-    // 6. Seed or Sync Internal Audits
-    const auditCount = await Audit.countDocuments();
-    if (auditCount === 0 && Array.isArray(auditData)) {
-      await Audit.insertMany(auditData);
-      console.log(`✅ Seeded ${auditData.length} internal audit records into MongoDB`);
-    } else {
-      const dbAudits = await Audit.find({}).lean();
-      if (dbAudits.length > 0) {
-        auditData.length = 0;
-        auditData.push(...dbAudits);
-      }
-    }
-
-    // 7. Seed or Sync External Audits
-    const extCount = await ExternalAudit.countDocuments();
-    if (extCount === 0 && Array.isArray(externalAuditData)) {
-      await ExternalAudit.insertMany(externalAuditData);
-      console.log(`✅ Seeded ${externalAuditData.length} external audit records into MongoDB`);
-    } else {
-      const dbExt = await ExternalAudit.find({}).lean();
-      if (dbExt.length > 0) {
-        externalAuditData.length = 0;
-        externalAuditData.push(...dbExt);
-      }
-    }
-
-    // 8. Seed or Sync Notifications
-    const notifCount = await Notification.countDocuments();
-    if (notifCount === 0 && Array.isArray(notificationsData)) {
-      await Notification.insertMany(notificationsData);
-      console.log(`✅ Seeded ${notificationsData.length} notifications into MongoDB`);
-    } else {
-      const dbNotifs = await Notification.find({}).lean();
-      if (dbNotifs.length > 0) {
-        notificationsData.length = 0;
-        notificationsData.push(...dbNotifs);
-      }
-    }
-
-    // 9. Seed or Sync Employees
-    const empCount = await Employee.countDocuments();
-    if (empCount === 0 && Array.isArray(employeesData)) {
-      await Employee.insertMany(employeesData);
-      console.log(`✅ Seeded ${employeesData.length} employees into MongoDB`);
-    } else {
-      const dbEmps = await Employee.find({}).lean();
-      if (dbEmps.length > 0) {
-        employeesData.length = 0;
-        employeesData.push(...dbEmps);
-      }
-    }
-
-    // 10. Seed or Sync Activities
-    const actCount = await Activity.countDocuments();
-    if (actCount === 0 && Array.isArray(activitiesData)) {
-      await Activity.insertMany(activitiesData);
-      console.log(`✅ Seeded ${activitiesData.length} activities into MongoDB`);
-    } else {
-      const dbActs = await Activity.find({}).lean();
-      if (dbActs.length > 0) {
-        activitiesData.length = 0;
-        activitiesData.push(...dbActs);
+    for (const [Model, seedRows, label] of collections) {
+      if ((await Model.countDocuments()) === 0 && Array.isArray(seedRows) && seedRows.length > 0) {
+        await Model.insertMany(seedRows);
+        console.log(`✅ Seeded ${seedRows.length} ${label} into MongoDB`);
       }
     }
 
     return true;
   } catch (error) {
-    console.error("Database seeding/sync notice:", error.message);
+    console.error("Database seeding notice:", error.message);
     return false;
   }
 };

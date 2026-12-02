@@ -1,32 +1,20 @@
-import mongoose from "mongoose";
 import { Activity } from "../models/Activity.js";
-import { activitiesData } from "../data/activities.js";
 import { recordActivity } from "../config/storageEngine.js";
+import { requireDbConnection } from "../config/db.js";
 
 // GET /api/activities
 export const getAllActivities = async (req, res) => {
   try {
-    const limit = req.query.limit ? parseInt(req.query.limit, 10) : 50;
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot fetch activities.")) return;
 
-    if (mongoose.connection.readyState === 1) {
-      try {
-        const activities = await Activity.find({}).sort({ createdAt: -1, timestamp: -1 }).limit(limit).lean();
-        if (activities && activities.length > 0) {
-          return res.json({
-            success: true,
-            count: activities.length,
-            activities
-          });
-        }
-      } catch (err) {
-        console.warn("getAllActivities DB error, using synchronized dataset:", err.message);
-      }
-    }
+    const parsedLimit = req.query.limit ? parseInt(req.query.limit, 10) : 50;
+    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 50;
 
+    const activities = await Activity.find({}).sort({ createdAt: -1, timestamp: -1 }).limit(limit).lean();
     res.json({
       success: true,
-      count: Math.min(activitiesData.length, limit),
-      activities: activitiesData.slice(0, limit)
+      count: activities.length,
+      activities
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -40,6 +28,8 @@ export const addActivity = async (req, res) => {
     if (!text) {
       return res.status(400).json({ success: false, message: "Activity text is required" });
     }
+
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot record activity.")) return;
 
     const activity = await recordActivity({
       title: title || "User Activity",

@@ -1,4 +1,6 @@
 // Frontend service for User Management (MongoDB via Express API)
+import { parseErrorResponse } from "../utils/apiError";
+
 const API_BASE = "/api/users";
 
 const getHeaders = (token) => {
@@ -14,8 +16,8 @@ export const userService = {
     const res = await fetch(API_BASE, {
       headers: getHeaders(token)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to load users from database");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to load users from database");
+    const data = await res.json().catch(() => ({}));
     return data.users || [];
   },
 
@@ -23,8 +25,8 @@ export const userService = {
     const res = await fetch(`${API_BASE}/${id}`, {
       headers: getHeaders(token)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to load user details");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to load user details");
+    const data = await res.json().catch(() => ({}));
     return data.user;
   },
 
@@ -34,9 +36,8 @@ export const userService = {
       headers: getHeaders(token),
       body: JSON.stringify(userData)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to invite user");
-    return data;
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to invite user");
+    return await res.json().catch(() => ({}));
   },
 
   async updateUser(id, userData, token) {
@@ -45,8 +46,8 @@ export const userService = {
       headers: getHeaders(token),
       body: JSON.stringify(userData)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to update user");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to update user");
+    const data = await res.json().catch(() => ({}));
     return data.user;
   },
 
@@ -55,8 +56,8 @@ export const userService = {
       method: "PATCH",
       headers: getHeaders(token)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to update user status");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to update user status");
+    const data = await res.json().catch(() => ({}));
     return data.user;
   },
 
@@ -65,8 +66,7 @@ export const userService = {
       method: "DELETE",
       headers: getHeaders(token)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Failed to delete user");
+    if (!res.ok) throw await parseErrorResponse(res, "Failed to delete user");
     return true;
   }
 };
