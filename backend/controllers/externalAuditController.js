@@ -1,4 +1,6 @@
 import jwt from "jsonwebtoken";
+import fs from "fs";
+import path from "path";
 import { ExternalAudit } from "../models/ExternalAudit.js";
 import { broadcastRealtimeEvent } from "../utils/realtime.js";
 import { persistNotification } from "../utils/persistNotification.js";
@@ -390,22 +392,45 @@ export const shareExternalAuditSchedule = async (req, res) => {
 
 // POST /api/external-audit/:id/upload-nc - Step 3: QMS Coordinator uploads scanned copy of paper NC doc and shares to Course Coordinators ONLY
 export const uploadExternalAuditNCDocs = async (req, res) => {
+  const uploadedFile = req.file;
+  const cleanupFile = () => {
+    if (uploadedFile?.path && fs.existsSync(uploadedFile.path)) {
+      try {
+        fs.unlinkSync(uploadedFile.path);
+      } catch {}
+    }
+  };
+
   try {
-    if (!requireDbConnection(res, "Database connection unavailable. Cannot upload external audit NC docs.")) return;
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot upload external audit NC docs.")) {
+      cleanupFile();
+      return;
+    }
 
     if (req.user?.role !== "qm") {
+      cleanupFile();
       return res.status(403).json({
         success: false,
         message: "Unauthorized: Only QMS Coordinator can upload external audit NC documents."
       });
     }
 
+    const isMultipart = (req.headers["content-type"] || "").includes("multipart/form-data");
+    if (isMultipart && !uploadedFile) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select a valid NC document file to upload."
+      });
+    }
+
     const existing = await ExternalAudit.findOne({ id: req.params.id }).lean();
     if (!existing) {
+      cleanupFile();
       return res.status(404).json({ success: false, message: "External Audit not found" });
     }
 
     if (existing.stage !== 2) {
+      cleanupFile();
       return res.status(409).json({
         success: false,
         message: existing.stage < 2
@@ -416,29 +441,47 @@ export const uploadExternalAuditNCDocs = async (req, res) => {
       });
     }
 
-    const { fileName, fileSize, summary, targetClosureDate, findings } = req.body || {};
+    const body = req.body || {};
+    let parsedFindings = body.findings;
+    if (typeof parsedFindings === "string") {
+      try {
+        parsedFindings = JSON.parse(parsedFindings);
+      } catch {
+        parsedFindings = [];
+      }
+    }
+    const { fileName, fileSize, summary, targetClosureDate } = body;
     const now = formatNow();
+
+    const storedOriginalName = uploadedFile?.originalname || fileName || `${existing.id}_Scanned_Paper_NC_Report.pdf`;
+    const storedFileSize = uploadedFile
+      ? `${(uploadedFile.size / 1024).toFixed(1)} KB`
+      : fileSize || "2.1 MB";
 
     const ncDocument = {
       receivedFromExternalAuditorInPerson: true,
       receivedAtOffice: now,
       isScannedPaperCopy: true,
       uploadedAt: now,
-      uploadedBy: "QMS Coordinator",
+      uploadedBy: req.user?.name || "QMS Coordinator",
       sharedWithCourseCoordinatorsOnly: true,
-      fileName: fileName || `${existing.id}_Scanned_Paper_NC_Report.pdf`,
-      fileSize: fileSize || "2.1 MB",
-      fileType: "application/pdf",
-      summary: summary || "Scanned non-conformance paper report handed by External Auditor during physical campus audit covering practical curriculum alignment and lab log verifications.",
-      targetClosureDate: targetClosureDate || "2026-12-15",
-      findings: Array.isArray(findings) && findings.length > 0 ? findings : [
+      fileName: uploadedFile?.filename || storedOriginalName,
+      originalName: storedOriginalName,
+      fileSize: storedFileSize,
+      mimeType: uploadedFile?.mimetype || "application/pdf",
+      fileType: uploadedFile?.mimetype || "application/pdf",
+      storagePath: uploadedFile?.path || "",
+      fileUrl: uploadedFile ? `/uploads/${uploadedFile.filename}` : "",
+      summary: summary || "Scanned non-conformance paper report uploaded by QMS Coordinator.",
+      targetClosureDate: targetClosureDate || "",
+      findings: Array.isArray(parsedFindings) && parsedFindings.length > 0 ? parsedFindings : [
         {
           id: `NC-EXT-${Date.now().toString().slice(-2)}`,
           type: "Minor Non-Conformance",
-          clause: "ISO 9001:2015 Clause 8.5.1",
-          description: "Course delivery schedules and practical lab exercise counter-signatures require standard digital archiving.",
-          assignedTo: "Course Coordinator (Course Coordinator)",
-          deadline: targetClosureDate || "2026-12-15",
+          clause: "ISO 9001:2015",
+          description: summary || "External audit non-conformance record.",
+          assignedTo: "Course Coordinator",
+          deadline: targetClosureDate || "",
           status: "Pending Action"
         }
       ]
@@ -448,7 +491,7 @@ export const uploadExternalAuditNCDocs = async (req, res) => {
       action: "On-Site Audit Conducted & Scanned Paper NC Uploaded",
       actor: "QMS Coordinator",
       timestamp: now,
-      details: `External Auditor audited system in person at office and handed paper NC doc. Scanned copy (${ncDocument.fileName}) uploaded and shared exclusively to Course Coordinators for resolution.`
+      details: `Scanned NC document (${ncDocument.originalName}) uploaded and shared exclusively to Course Coordinators for resolution.`
     };
 
     const updatedDoc = await ExternalAudit.findOneAndUpdate(
@@ -470,6 +513,7 @@ export const uploadExternalAuditNCDocs = async (req, res) => {
       { returnDocument: "after" }
     ).lean();
     if (!updatedDoc) {
+      cleanupFile();
       return resolveTransitionConflict(
         res,
         ExternalAudit,
@@ -483,14 +527,14 @@ export const uploadExternalAuditNCDocs = async (req, res) => {
 
     await persistNotification({
       title: "Scanned External Audit NC Document Issued",
-      text: `External Auditor handed paper Non-Conformance document during campus audit. QMS Coordinator uploaded scanned copy for Course Coordinators only. Please download and close NC.`,
+      text: `QMS Coordinator uploaded scanned NC document (${ncDocument.originalName}) for Course Coordinators only. Please download and close NC.`,
       targetRole: "owner"
     });
 
     await recordActivity({
       title: "Scanned NC Report Shared to Course Coordinators",
       detail: audit.title,
-      text: `Scanned copy of paper NC doc uploaded and shared exclusively to Course Coordinators for resolution.`,
+      text: `Scanned copy of paper NC doc (${ncDocument.originalName}) uploaded and shared exclusively to Course Coordinators for resolution.`,
       actor: "QMS Coordinator",
       tone: "amber"
     });
@@ -502,6 +546,34 @@ export const uploadExternalAuditNCDocs = async (req, res) => {
       message: "Scanned copy of paper NC document uploaded and shared to Course Coordinators only",
       data: audit
     });
+  } catch (error) {
+    cleanupFile();
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// GET /api/external-audit/:id/download-nc - Download ONLY the real uploaded NC file from storage
+export const downloadExternalAuditNCDoc = async (req, res) => {
+  try {
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot download NC document.")) return;
+
+    const audit = await ExternalAudit.findOne({ id: req.params.id }).lean();
+    if (!audit) {
+      return res.status(404).json({ success: false, message: "External Audit not found" });
+    }
+
+    const nc = audit.ncDocument || audit.ncPackage;
+    const storagePath = nc?.storagePath;
+    if (!storagePath || !fs.existsSync(storagePath)) {
+      return res.status(404).json({
+        success: false,
+        code: "NC_FILE_NOT_FOUND",
+        message: "The uploaded NC document file is missing or unavailable in storage."
+      });
+    }
+
+    const downloadFilename = nc.originalName || nc.fileName || `${audit.id}_NC_Document${path.extname(storagePath)}`;
+    return res.download(storagePath, downloadFilename);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

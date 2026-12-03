@@ -135,6 +135,26 @@ export const documentService = {
   },
 
   /**
+   * Fetch actual stored document file as a Blob for inline viewing
+   */
+  async fetchDocumentFile(id, { inline = true } = {}, token) {
+    const query = inline ? "?inline=true" : "";
+    const res = await fetch(`${API_BASE}/${id}/download${query}`, {
+      headers: getAuthHeaders(token)
+    });
+    if (!res.ok) {
+      throw await parseErrorResponse(res, "Uploaded document file is missing or unavailable.");
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get("Content-Disposition") || "";
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    const filename = match?.[1] || `${id}_document`;
+    const mimeType = blob.type || res.headers.get("Content-Type") || "";
+    const url = URL.createObjectURL(blob);
+    return { blob, url, filename, mimeType };
+  },
+
+  /**
    * Download controlled document securely with JWT authorization
    */
   async downloadDocument(id, token) {
@@ -142,12 +162,12 @@ export const documentService = {
       headers: getAuthHeaders(token)
     });
     if (!res.ok) {
-      throw await parseErrorResponse(res, "Unauthorized or failed to download document");
+      throw await parseErrorResponse(res, "Uploaded document file is missing or unavailable.");
     }
     const blob = await res.blob();
     const disposition = res.headers.get("Content-Disposition") || "";
     const match = disposition.match(/filename="?([^"]+)"?/i);
-    const filename = match?.[1] || `${id}_document.txt`;
+    const filename = match?.[1] || `${id}_document`;
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;

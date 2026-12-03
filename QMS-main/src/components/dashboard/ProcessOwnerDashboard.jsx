@@ -14,11 +14,11 @@ import PageIntro from "../common/PageIntro";
 import SectionHeader from "../common/SectionHeader";
 import StatusBadge from "../common/StatusBadge";
 import StatCard from "../common/StatCard";
-import { formatTaskTitle, formatExternalAuditStatus } from "../../utils/formatters";
+import { formatTaskTitle } from "../../utils/formatters";
 
 export default function ProcessOwnerDashboard() {
   const navigate = useNavigate();
-  const { documents = [], processes = [], mrmList = [], tasks = [], auditList = [], externalAuditList = [] } = useApp();
+  const { documents = [], processes = [], mrmList = [], tasks = [], auditList = [] } = useApp();
 
   const awaitingReview = documents.filter(
     (d) => d.status === "Under Review" || d.status === "Changes Requested"
@@ -93,38 +93,42 @@ export default function ProcessOwnerDashboard() {
         />
       </div>
 
-      {/* Row: Tasks and Internal Audit with brief details */}
+      {/* Row 1: Assigned Tasks and Internal Audit Status */}
       <div className="dashboard-two-col">
         {/* Left: Tasks */}
-        <section className="panel" style={{ margin: 0, display: "flex", flexDirection: "column" }}>
+        <section className="panel" style={{ margin: 0, display: "flex", flexDirection: "column", minWidth: 0 }}>
           <SectionHeader
             title="Assigned Tasks"
             action={<NavLink className="text-link" to="/tasks">View all tasks →</NavLink>}
           />
           <div className="table-wrap" style={{ flex: 1 }}>
-            <table>
+            <table style={{ width: "100%", minWidth: 0, tableLayout: "fixed" }}>
+              <colgroup>
+                <col />
+                <col style={{ width: "118px" }} />
+              </colgroup>
               <thead>
                 <tr>
-                  <th>Task</th>
-                  <th>Process</th>
-                  <th>Assigned To</th>
-                  <th>Status</th>
+                  <th style={{ padding: "10px 12px" }}>Tasks</th>
+                  <th style={{ padding: "10px 12px" }}>Status</th>
                 </tr>
               </thead>
               <tbody>
                 {tasks.length === 0 ? (
                   <tr>
-                    <td colSpan={4} style={{ textAlign: "center", color: "#64748b", padding: "20px" }}>
+                    <td colSpan={2} style={{ textAlign: "center", color: "#64748b", padding: "20px" }}>
                       No assigned tasks found.
                     </td>
                   </tr>
                 ) : (
                   tasks.slice(0, 4).map((t) => (
                     <tr key={t.id}>
-                      <td><strong>{formatTaskTitle(t.title || t.name)}</strong></td>
-                      <td>{t.process}</td>
-                      <td>{t.assignedTo || t.employee}</td>
-                      <td><StatusBadge status={t.status} /></td>
+                      <td style={{ padding: "10px 12px", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        <strong>{formatTaskTitle(t.title || t.name)}</strong>
+                      </td>
+                      <td style={{ padding: "10px 12px", whiteSpace: "nowrap" }}>
+                        <StatusBadge status={t.status} />
+                      </td>
                     </tr>
                   ))
                 )}
@@ -134,7 +138,7 @@ export default function ProcessOwnerDashboard() {
         </section>
 
         {/* Right: Internal Audit Highlights */}
-        <section className="panel" style={{ margin: 0, display: "flex", flexDirection: "column" }}>
+        <section className="panel" style={{ margin: 0, display: "flex", flexDirection: "column", minWidth: 0 }}>
           <SectionHeader
             title="Internal Audit Status"
             action={<NavLink className="text-link" to="/internal-audit">Open Audit Portal →</NavLink>}
@@ -150,12 +154,13 @@ export default function ProcessOwnerDashboard() {
                   border: "1px solid #e2e8f0",
                   display: "flex",
                   justifyContent: "space-between",
-                  alignItems: "center"
+                  alignItems: "center",
+                  gap: "10px"
                 }}
               >
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <strong style={{ display: "block", fontSize: "13px", color: "#0f172a" }}>{a.process}</strong>
-                  <span style={{ fontSize: "11px", color: "#64748b" }}>Date: {a.scheduledDate} · Auditor: {a.auditor}</span>
+                  <span style={{ fontSize: "11px", color: "#64748b" }}>Auditor: {a.auditor || a.internalAuditor?.name || "Assigned Auditor"}</span>
                 </div>
                 <StatusBadge status={a.status || "Planned"} />
               </div>
@@ -164,89 +169,14 @@ export default function ProcessOwnerDashboard() {
         </section>
       </div>
 
-      {/* Row: External Audit & Process Register */}
+      {/* Row 2: Monitored Processes (matching card width) */}
       <div className="dashboard-two-col" style={{ marginTop: "24px" }}>
-        {/* Left: External Audit Surveillance */}
-        <section className="panel" style={{ margin: 0 }}>
-          <SectionHeader
-            title="External Certification & Surveillance"
-            action={<NavLink className="text-link" to="/external-audit">View Surveillance →</NavLink>}
-          />
-          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-            {externalAuditList.length === 0 ? (
-              <div style={{ padding: "20px", textAlign: "center", color: "#64748b", fontSize: "13px" }}>
-                No external certification records available.
-              </div>
-            ) : (
-              externalAuditList.slice(0, 2).map((ea) => {
-                const agency = ea.externalAgency || ea.certifyingAgency || ea.leadAuditor?.agency;
-                const auditDate = ea.scheduledDate || ea.auditDate;
-                const metaParts = [
-                  agency ? `Agency: ${agency}` : null,
-                  auditDate ? `Date: ${auditDate}` : null
-                ].filter(Boolean);
-                const cleanStatus = formatExternalAuditStatus(ea);
-
-                return (
-                  <div
-                    key={ea.id}
-                    style={{
-                      padding: "12px 14px",
-                      borderRadius: "8px",
-                      background: "#f0fdf4",
-                      border: "1px solid #bbf7d0",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: "12px"
-                    }}
-                  >
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <strong
-                        style={{
-                          display: "block",
-                          fontSize: "13px",
-                          color: "#166534",
-                          lineHeight: "1.35",
-                          overflowWrap: "anywhere"
-                        }}
-                      >
-                        {ea.title || ea.name || "External Quality Audit"}
-                      </strong>
-                      {metaParts.length > 0 && (
-                        <span
-                          style={{
-                            display: "block",
-                            marginTop: "3px",
-                            fontSize: "11.5px",
-                            color: "#15803d",
-                            whiteSpace: "nowrap",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis"
-                          }}
-                          title={metaParts.join(" · ")}
-                        >
-                          {metaParts.join(" · ")}
-                        </span>
-                      )}
-                    </div>
-                    <div style={{ flexShrink: 0 }}>
-                      <StatusBadge status={cleanStatus} />
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </section>
-
-        {/* Right: Quick Process Metrics */}
-        <section className="panel" style={{ margin: 0 }}>
+        <section className="panel" style={{ margin: 0, display: "flex", flexDirection: "column", minWidth: 0 }}>
           <SectionHeader
             title="Monitored Processes"
             action={<NavLink className="text-link" to="/processes">Explore all →</NavLink>}
           />
-          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px", flex: 1 }}>
             {processes.slice(0, 3).map((proc) => (
               <div
                 key={proc.id}
@@ -257,12 +187,12 @@ export default function ProcessOwnerDashboard() {
                   border: "1px solid #e2e8f0",
                   display: "flex",
                   justifyContent: "space-between",
-                  alignItems: "center"
+                  alignItems: "center",
+                  gap: "10px"
                 }}
               >
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <strong style={{ fontSize: "13px", color: "#0f172a" }}>{proc.name}</strong>
-                  <div style={{ fontSize: "11px", color: "#64748b" }}>Owner: {proc.owner}</div>
                 </div>
                 <StatusBadge status={proc.status || "Active"} />
               </div>

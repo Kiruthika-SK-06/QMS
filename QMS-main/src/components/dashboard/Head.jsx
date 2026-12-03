@@ -333,13 +333,19 @@ export default function Head() {
             action={<NavLink className="text-link" to="/mrm">View all MRMs →</NavLink>}
           />
           <div className="table-wrap" style={{ flex: 1 }}>
-            <table>
+            <table style={{ tableLayout: "fixed", width: "100%", minWidth: 0 }}>
+              <colgroup>
+                <col style={{ width: "36%" }} />
+                <col style={{ width: "20%" }} />
+                <col style={{ width: "23%" }} />
+                <col style={{ width: "21%" }} />
+              </colgroup>
               <thead>
                 <tr>
-                  <th>Meeting Title</th>
-                  <th>Scheduled Date</th>
-                  <th>MoM Document</th>
-                  <th>Status</th>
+                  <th style={{ padding: "10px 8px", fontSize: "10.5px", letterSpacing: "0.03em" }}>Meeting Title</th>
+                  <th style={{ padding: "10px 6px", fontSize: "10.5px", letterSpacing: "0.03em", whiteSpace: "nowrap" }}>Scheduled Date</th>
+                  <th style={{ padding: "10px 6px", fontSize: "10.5px", letterSpacing: "0.03em", whiteSpace: "nowrap" }}>MoM Document</th>
+                  <th style={{ padding: "10px 6px", fontSize: "10.5px", letterSpacing: "0.03em" }}>Status</th>
                 </tr>
               </thead>
               <tbody>
@@ -354,28 +360,46 @@ export default function Head() {
                     const hasMoM = !!mrm.momFile || mrm.status === "MoM Uploaded";
                     return (
                       <tr key={mrm.id}>
-                        <td>
-                          <NavLink to="/mrm" className="table-link">
-                            <strong>{mrm.title}</strong>
+                        <td style={{ padding: "10px 8px", maxWidth: 0, overflow: "hidden" }}>
+                          <NavLink
+                            to="/mrm"
+                            className="table-link"
+                            title={mrm.title}
+                            style={{
+                              display: "block",
+                              width: "100%",
+                              fontSize: "12px",
+                              lineHeight: "1.35",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis"
+                            }}
+                          >
+                            <strong style={{ fontSize: "12px", fontWeight: "600", whiteSpace: "nowrap" }}>{mrm.title}</strong>
                           </NavLink>
                         </td>
-                        <td>{mrm.scheduledDate}</td>
-                        <td>
+                        <td style={{ padding: "10px 6px", fontSize: "11.5px", whiteSpace: "nowrap" }}>{mrm.scheduledDate}</td>
+                        <td style={{ padding: "10px 6px", whiteSpace: "nowrap" }}>
                           {hasMoM ? (
-                            <span style={{ color: "var(--status-green)", fontSize: "12px", fontWeight: "600", display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                              <Check size={14} /> MoM Published
+                            <span style={{ color: "var(--status-green)", fontSize: "11.5px", fontWeight: "600", display: "inline-flex", alignItems: "center", gap: "3px", whiteSpace: "nowrap" }}>
+                              <Check size={12} /> MoM Published
                             </span>
                           ) : (
-                            <span style={{ color: "var(--muted)", fontSize: "12px" }}>Pending Meeting</span>
+                            <span style={{ color: "var(--muted)", fontSize: "11.5px", whiteSpace: "nowrap" }}>Pending Meeting</span>
                           )}
                         </td>
-                        <td>
+                        <td style={{ padding: "10px 6px", whiteSpace: "nowrap" }}>
                           <span
                             style={{
-                              padding: "3px 8px",
+                              display: "inline-block",
+                              maxWidth: "100%",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              padding: "3px 7px",
                               borderRadius: "9999px",
-                              fontSize: "11px",
+                              fontSize: "10.5px",
                               fontWeight: "600",
+                              whiteSpace: "nowrap",
                               background: hasMoM ? "var(--status-green-bg)" : "var(--status-blue-bg)",
                               color: hasMoM ? "var(--status-green)" : "var(--status-blue)",
                               border: `1px solid ${hasMoM ? "var(--status-green-border)" : "var(--status-blue-border)"}`

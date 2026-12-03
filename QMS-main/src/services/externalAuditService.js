@@ -129,6 +129,30 @@ export const externalAuditService = {
     return apiJson(`${API_BASE}/${id}/upload-nc`, { method: "POST", token, body: ncData }, "Failed to upload external audit NC documents");
   },
 
+  async downloadNCDocument(id, token) {
+    const activeToken = getToken(token);
+    const res = await fetch(`${API_BASE}/${id}/download-nc`, {
+      headers: {
+        ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {})
+      }
+    });
+    if (!res.ok) {
+      throw await parseErrorResponse(res, "Uploaded NC document file is missing or unavailable.");
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get("Content-Disposition") || "";
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    const filename = match?.[1] || `${id}_NC_Document`;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  },
+
   async closeCourseCoordinatorNC(id, resolutionData = {}, token) {
     return apiJson(`${API_BASE}/${id}/close-nc`, { method: "POST", token, body: resolutionData }, "Failed to close NC resolution");
   },

@@ -210,10 +210,6 @@ export default function ForgotPasswordModal({ initialIdentifier = "", onClose, o
         {/* 1. Request OTP View: Enter Email */}
         {mode === "request" && (
           <form onSubmit={handleSendResetLink}>
-            <p style={{ fontSize: "14px", color: "#475569", marginBottom: "20px", lineHeight: "1.5" }}>
-              Enter your registered institutional email address. We will verify your account in the system database and send a secure 6-digit verification code.
-            </p>
-
             <div style={{ marginBottom: "22px" }}>
               <label style={{ display: "block", fontSize: "13px", fontWeight: "600", color: "#1e293b", marginBottom: "6px" }}>
                 Registered Email Address

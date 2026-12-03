@@ -94,7 +94,6 @@ export default function StatCard({
       <div className="stat-content">
         <span className="stat-label">{label}</span>
         <strong className="stat-value">{value}</strong>
-        {(trend || hint) && <small className="stat-hint">{trend || hint}</small>}
       </div>
     </div>
   );

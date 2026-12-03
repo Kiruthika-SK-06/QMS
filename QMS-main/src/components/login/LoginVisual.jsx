@@ -7,7 +7,6 @@ export default function LoginVisual() {
       <div className="visual-grid" />
       <Logo />
       <div className="login-visual-copy">
-        <span>QUALITY BY DESIGN</span>
         <h1>Make every QMS record traceable.</h1>
         <p>
           Digitize document control, task workflows and review activity

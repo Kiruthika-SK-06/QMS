@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Filter, Search, Upload, Plus, FileText } from "lucide-react";
+import { Search, Upload, FileText, AlertCircle } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import PageIntro from "../components/common/PageIntro";
 import DocumentTable from "../components/tables/DocumentTable";
@@ -8,14 +8,18 @@ import Modal from "../components/tasks/Modal";
 import TemplateEditModal from "../components/common/TemplateEditModal";
 import CustomSelect from "../components/common/CustomSelect";
 
+const ALLOWED_FILE_EXTENSIONS = /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|txt|rtf|csv|png|jpe?g)$/i;
+const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024;
+
 export default function Documents() {
-  const { documents = [], currentUser, createDocument, uploadDocumentWithFile, processes = [] } = useApp();
+  const { documents = [], currentUser, uploadDocumentWithFile, processes = [] } = useApp();
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState(searchParams.get("search") || "");
   const [type, setType] = useState("All");
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
   const [selectedFile, setSelectedFile] = useState(null);
+  const [uploadError, setUploadError] = useState("");
 
   useEffect(() => {
     const urlQuery = searchParams.get("search");
@@ -52,32 +56,60 @@ export default function Documents() {
     return matchesType && matchesQuery;
   });
 
+  const validateSelectedFile = (file) => {
+    if (!file) {
+      return "Please select a valid document file to upload.";
+    }
+    if (file.size <= 0) {
+      return "The selected file is empty. Please choose a valid non-empty file.";
+    }
+    if (!ALLOWED_FILE_EXTENSIONS.test(file.name || "")) {
+      return "Unsupported file format. Allowed formats: PDF, Word, Excel, PowerPoint, TXT, RTF, CSV, PNG, JPG.";
+    }
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      return "Selected file exceeds the 25 MB maximum size limit.";
+    }
+    return "";
+  };
+
+  const resetUploadModal = () => {
+    setShowUploadModal(false);
+    setSelectedFile(null);
+    setUploadError("");
+    setUploadForm({
+      name: "",
+      type: "Forms",
+      process: processes[0]?.name || "Employee Onboarding",
+      description: ""
+    });
+  };
+
   const handleUploadSubmit = async (e) => {
     e.preventDefault();
-    if (!uploadForm.name.trim() && !selectedFile) return;
+    if (!uploadForm.name.trim()) {
+      setUploadError("Please enter a document title.");
+      return;
+    }
+
+    const fileValidationError = validateSelectedFile(selectedFile);
+    if (fileValidationError) {
+      setUploadError(fileValidationError);
+      return;
+    }
+
+    setUploadError("");
     setIsSubmitting(true);
     try {
-      if (selectedFile) {
-        const formData = new FormData();
-        formData.append("file", selectedFile);
-        formData.append("name", uploadForm.name || selectedFile.name.replace(/\.[^/.]+$/, ""));
-        formData.append("type", uploadForm.type);
-        formData.append("process", uploadForm.process);
-        formData.append("description", uploadForm.description);
-        await uploadDocumentWithFile(formData);
-      } else {
-        await createDocument(uploadForm);
-      }
-      setShowUploadModal(false);
-      setSelectedFile(null);
-      setUploadForm({
-        name: "",
-        type: "Forms",
-        process: processes[0]?.name || "Employee Onboarding",
-        description: ""
-      });
+      const formData = new FormData();
+      formData.append("file", selectedFile);
+      formData.append("name", uploadForm.name.trim());
+      formData.append("type", uploadForm.type);
+      formData.append("process", uploadForm.process);
+      formData.append("description", uploadForm.description.trim());
+      await uploadDocumentWithFile(formData);
+      resetUploadModal();
     } catch (err) {
-      alert(err.message || "Failed to upload document");
+      setUploadError(err.message || "Failed to upload document file.");
     } finally {
       setIsSubmitting(false);
     }
@@ -149,17 +181,41 @@ export default function Documents() {
       )}
 
       {showUploadModal && (
-        <Modal title="Upload Controlled Document" onClose={() => setShowUploadModal(false)}>
-          <form onSubmit={handleUploadSubmit}>
+        <Modal title="Upload Controlled Document" onClose={resetUploadModal}>
+          <form onSubmit={handleUploadSubmit} noValidate>
+            {uploadError && (
+              <div
+                role="alert"
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: "8px",
+                  padding: "10px 12px",
+                  background: "#fef2f2",
+                  border: "1px solid #fecaca",
+                  borderRadius: "8px",
+                  color: "#991b1b",
+                  fontSize: "13px",
+                  marginBottom: "14px"
+                }}
+              >
+                <AlertCircle size={16} style={{ flexShrink: 0, marginTop: "2px" }} />
+                <span>{uploadError}</span>
+              </div>
+            )}
+
             <div className="form-grid">
               <label>
                 Document Title
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Annual Audit Plan, Joining Checklist"
+                  placeholder="Enter document title"
                   value={uploadForm.name}
-                  onChange={(e) => setUploadForm({ ...uploadForm, name: e.target.value })}
+                  onChange={(e) => {
+                    setUploadForm({ ...uploadForm, name: e.target.value });
+                    if (uploadError) setUploadError("");
+                  }}
                 />
               </label>
 
@@ -182,14 +238,14 @@ export default function Documents() {
               </label>
 
               <label>
-                Attach Document File (PDF, Word, Excel)
+                Attach Document File <span style={{ color: "#ef4444" }}>*</span>
                 <div
                   style={{
                     position: "relative",
                     width: "100%",
                     minHeight: "42px",
                     height: "42px",
-                    border: "1.5px solid #7B91E3",
+                    border: uploadError && !selectedFile ? "1.5px solid #ef4444" : "1.5px solid #7B91E3",
                     borderRadius: "8px",
                     background: "#ffffff",
                     padding: "0 10px",
@@ -208,11 +264,13 @@ export default function Documents() {
                     onChange={(e) => {
                       const file = e.target.files[0] || null;
                       setSelectedFile(file);
-                      if (file && !uploadForm.name) {
+                      const fileErr = file ? validateSelectedFile(file) : "";
+                      setUploadError(fileErr);
+                      if (file && !fileErr && !uploadForm.name) {
                         setUploadForm({ ...uploadForm, name: file.name.replace(/\.[^/.]+$/, "") });
                       }
                     }}
-                    accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg"
+                    accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.rtf,.csv,.png,.jpg,.jpeg"
                   />
                   <button
                     type="button"
@@ -257,9 +315,9 @@ export default function Documents() {
               </label>
 
               <label>
-                Description / Purpose
+                Description
                 <textarea
-                  placeholder="Describe scope, revision requirements, or ISO standards mapping..."
+                  placeholder="Enter a brief document description"
                   value={uploadForm.description}
                   onChange={(e) => setUploadForm({ ...uploadForm, description: e.target.value })}
                   rows={3}
@@ -271,14 +329,14 @@ export default function Documents() {
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => setShowUploadModal(false)}
+                onClick={resetUploadModal}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 className="primary-button btn-blue"
-                disabled={!uploadForm.name || isSubmitting}
+                disabled={isSubmitting}
               >
                 <Upload size={16} />
                 <span>{isSubmitting ? "Uploading..." : "Register Document"}</span>

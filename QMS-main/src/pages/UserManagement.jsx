@@ -403,16 +403,13 @@ export default function UserManagement() {
                     </td>
                     <td>
                       <strong>{user.department || "Academic Division"}</strong>
-                      <small style={{ color: "#64748b", display: "block" }}>
-                        {user.process || "Course Management"}
-                      </small>
                     </td>
                     <td>
                       <StatusBadge status={user.status || "Active"} />
                     </td>
-                    <td style={{ verticalAlign: "top" }}>
+                    <td style={{ verticalAlign: "middle", whiteSpace: "nowrap" }}>
                       {canEdit ? (
-                        <div style={{ display: "flex", flexDirection: "column", gap: "6px", alignItems: "flex-start" }}>
+                        <div style={{ display: "inline-flex", flexDirection: "row", gap: "12px", alignItems: "center", flexWrap: "nowrap" }}>
                           <button
                             type="button"
                             className="row-action"
@@ -425,7 +422,8 @@ export default function UserManagement() {
                               gap: "5px",
                               fontWeight: "600",
                               fontSize: "12px",
-                              padding: "2px 0"
+                              padding: "2px 0",
+                              whiteSpace: "nowrap"
                             }}
                           >
                             <Edit2 size={12} /> Edit
@@ -442,33 +440,14 @@ export default function UserManagement() {
                               alignItems: "center",
                               gap: "5px",
                               fontSize: "12px",
-                              padding: "2px 0"
+                              padding: "2px 0",
+                              whiteSpace: "nowrap"
                             }}
                             title={user.status === "Active" ? "Deactivate account" : "Activate account"}
                           >
                             <Power size={12} />
                             {user.status === "Active" ? "Deactivate" : "Activate"}
                           </button>
-
-                          {currentUser?.username !== user.username && (
-                            <button
-                              type="button"
-                              className="row-action"
-                              onClick={() => setDeleteConfirmUser(user)}
-                              style={{
-                                cursor: "pointer",
-                                color: "#ef4444",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: "5px",
-                                fontSize: "12px",
-                                padding: "2px 0"
-                              }}
-                              title="Delete user"
-                            >
-                              <Trash2 size={12} /> Delete
-                            </button>
-                          )}
                         </div>
                       ) : (
                         <span style={{ color: "#94a3b8", fontSize: "12px" }}>Read-only</span>

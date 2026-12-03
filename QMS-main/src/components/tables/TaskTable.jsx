@@ -3,7 +3,6 @@ import { Check, Clock, PlayCircle, FileText, Trash2, Edit } from "lucide-react";
 import StatusBadge from "../common/StatusBadge";
 import Modal from "../tasks/Modal";
 import TaskModal from "../tasks/TaskModal";
-import Detail from "../common/Detail";
 import { useApp } from "../../context/AppContext";
 import { formatTaskTitle } from "../../utils/formatters";
 
@@ -71,7 +70,6 @@ export default function TaskTable({ items = [] }) {
               <tr key={task.id}>
                 <td>
                   <strong>{displayTitle}</strong>
-                  <small>{task.id}</small>
                 </td>
                 <td>{task.process}</td>
                 <td>{task.assigned}</td>
@@ -123,28 +121,46 @@ export default function TaskTable({ items = [] }) {
 
       {selectedTask && (
         <Modal title={`Task: ${selectedTask.id}`} onClose={() => setSelectedTask(null)}>
-          <div className="review-summary">
-            <Detail label="Title" value={formatTaskTitle(selectedTask.title || selectedTask.name)} />
-            <Detail label="Process" value={selectedTask.process} />
-            <Detail label="Assigned to" value={selectedTask.employee} />
-            <Detail label="Assigned date" value={selectedTask.assigned} />
-            <Detail label="Due date" value={selectedTask.due} />
-            <Detail label="Status" value={<StatusBadge status={selectedTask.status} />} />
-            {selectedTask.document && (
-              <Detail label="Related document" value={selectedTask.document} />
-            )}
+          <div
+            className="review-summary"
+            style={{
+              fontFamily: "inherit",
+              fontSize: "13.5px",
+              lineHeight: "1.5"
+            }}
+          >
+            {[
+              { label: "Title", value: formatTaskTitle(selectedTask.title || selectedTask.name) },
+              { label: "Process", value: selectedTask.process },
+              { label: "Assigned to", value: selectedTask.employee || selectedTask.assignedTo },
+              { label: "Assigned date", value: selectedTask.assigned },
+              { label: "Due date", value: selectedTask.due },
+              { label: "Status", value: <StatusBadge status={selectedTask.status} /> },
+              ...(selectedTask.document
+                ? [{ label: "Related document", value: selectedTask.document }]
+                : [])
+            ].map((item) => (
+              <div
+                key={item.label}
+                style={{
+                  display: "flex",
+                  alignItems: "baseline",
+                  flexWrap: "wrap",
+                  gap: "6px",
+                  fontFamily: "inherit",
+                  fontSize: "13.5px",
+                  color: "var(--ink)"
+                }}
+              >
+                <span style={{ fontWeight: "600", color: "var(--muted)" }}>
+                  {item.label}:
+                </span>
+                <span style={{ fontWeight: "500", color: "var(--ink)" }}>
+                  {item.value || "—"}
+                </span>
+              </div>
+            ))}
           </div>
-
-          {selectedTask.description && (
-            <div style={{ margin: "16px 0", padding: "12px", background: "#f8fafc", borderRadius: "8px", border: "1px solid #e2e8f0" }}>
-              <strong style={{ display: "block", fontSize: "12px", color: "#64748b", textTransform: "uppercase", marginBottom: "4px" }}>
-                Task Instructions
-              </strong>
-              <p style={{ margin: 0, fontSize: "14px", color: "#334155" }}>
-                {selectedTask.description}
-              </p>
-            </div>
-          )}
 
           <div className="modal-actions" style={{ marginTop: "20px", display: "flex", gap: "10px", justifyContent: "flex-end" }}>
             {selectedTask.status === "Pending" && (

@@ -474,45 +474,8 @@ a {
 
 .panel,
 .dashboard-two-col,
-.table-wrap,
-.audit-table-wrapper {
-  animation: cardFloatSlow 0.65s cubic-bezier(0.16, 1, 0.3, 1) 180ms both;
-}
-
-tbody tr {
-  animation: fadeIn 250ms var(--ease) both;
-}
-
-tbody tr:nth-child(1) {
-  animation-delay: 20ms;
-}
-
-tbody tr:nth-child(2) {
-  animation-delay: 45ms;
-}
-
-tbody tr:nth-child(3) {
-  animation-delay: 70ms;
-}
-
-tbody tr:nth-child(4) {
-  animation-delay: 95ms;
-}
-
-tbody tr:nth-child(5) {
-  animation-delay: 120ms;
-}
-
-tbody tr:nth-child(6) {
-  animation-delay: 145ms;
-}
-
-tbody tr:nth-child(7) {
-  animation-delay: 170ms;
-}
-
-tbody tr:nth-child(8) {
-  animation-delay: 195ms;
+.dashboard-three-col {
+  animation: cardFloatSlow 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* =========================================================
@@ -602,10 +565,20 @@ tbody tr:nth-child(8) {
 }
 
 .sidebar .brand-logo-img {
-  background: #ffffff;
-  padding: 4px 6px;
-  border-radius: 6px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  filter: brightness(0) invert(1);
+}
+
+.sidebar .brand strong,
+.sidebar .brand small {
+  color: #ffffff;
+}
+
+.sidebar .brand small {
+  opacity: 0.85;
 }
 
 .brand-mark {
@@ -648,10 +621,20 @@ tbody tr:nth-child(8) {
 }
 
 .sidebar .brand-logo-img {
-  background: #ffffff;
-  padding: 4px 6px;
-  border-radius: 6px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  filter: brightness(0) invert(1);
+}
+
+.sidebar .brand strong,
+.sidebar .brand small {
+  color: #ffffff;
+}
+
+.sidebar .brand small {
+  opacity: 0.85;
 }
 
 .brand-mark {
@@ -2729,16 +2712,27 @@ body:has(.login-page) {
 }
 
 .login-visual .brand .brand-logo-img {
-  background: #ffffff;
-  padding: 6px 12px;
-  border-radius: 8px;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
   height: 48px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+  box-shadow: none;
+  filter: brightness(0) invert(1);
 }
 
 .login-visual .brand {
   position: relative;
   z-index: 1;
+  color: #ffffff;
+}
+
+.login-visual .brand strong,
+.login-visual .brand small {
+  color: #ffffff;
+}
+
+.login-visual .brand small {
+  opacity: 0.85;
 }
 
 .visual-grid {
@@ -4184,8 +4178,17 @@ body:has(.login-page) {
   margin-bottom: 24px;
 }
 
+.dashboard-three-col {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  margin-bottom: 24px;
+  align-items: stretch;
+}
+
 @media (max-width: 1080px) {
-  .dashboard-two-col {
+  .dashboard-two-col,
+  .dashboard-three-col {
     grid-template-columns: 1fr;
   }
 }
@@ -4235,7 +4238,8 @@ body {
 }
 
 @media (max-width: 1024px) {
-  .dashboard-two-col {
+  .dashboard-two-col,
+  .dashboard-three-col {
     grid-template-columns: 1fr;
     gap: 16px;
   }

@@ -17,10 +17,8 @@ export default function ProcessTable({ items = [] }) {
           <tr>
             <th>Process</th>
             <th>Course coordinator</th>
-            <th>Coordinators / Staff</th>
             <th>Active tasks</th>
             <th>Completion</th>
-            <th>Documents</th>
             <th>Status</th>
           </tr>
         </thead>
@@ -29,10 +27,8 @@ export default function ProcessTable({ items = [] }) {
             <tr key={item.id || item.name}>
               <td>
                 <strong>{item.name}</strong>
-                {item.id && <small>{item.id}</small>}
               </td>
               <td>{item.owner}</td>
-              <td>{item.employees}</td>
               <td>{item.active}</td>
               <td>
                 <div className="progress">
@@ -43,7 +39,6 @@ export default function ProcessTable({ items = [] }) {
                   />
                 </div>
               </td>
-              <td>{item.documents}</td>
               <td>
                 <StatusBadge status={item.status} />
               </td>

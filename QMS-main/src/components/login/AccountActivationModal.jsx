@@ -7,17 +7,26 @@ import {
   Lock,
   Eye,
   EyeOff,
-  ArrowLeft,
   KeyRound,
-  RotateCw,
-  ShieldCheck
+  RotateCw
 } from "lucide-react";
 import Modal from "../tasks/Modal";
 import { authService } from "../../services/authService";
 
+const OTP_VALIDITY_SECONDS = 300; // 5 minutes (05:00)
+const RESEND_COOLDOWN_SECONDS = 60;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const formatTimer = (totalSeconds) => {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = String(Math.floor(safe / 60)).padStart(2, "0");
+  const secs = String(safe % 60).padStart(2, "0");
+  return `${mins}:${secs}`;
+};
+
 export default function AccountActivationModal({ initialEmail = "", onClose, onSuccess }) {
-  // Modes: "verify" (enter 6-digit OTP) | "createPassword" (set new password) | "done" (success)
-  const [mode, setMode] = useState("verify");
+  // Modes: "request" (enter email & Send OTP) | "verify" (enter 6-digit OTP) | "createPassword" | "done"
+  const [mode, setMode] = useState("request");
   const [email, setEmail] = useState(initialEmail);
 
   // OTP and password state
@@ -28,39 +37,86 @@ export default function AccountActivationModal({ initialEmail = "", onClose, onS
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  // Status & countdown timer
+  // Status & countdown timers (started only after OTP is sent)
   const [loading, setLoading] = useState(false);
   const [resendLoading, setResendLoading] = useState(false);
-  const [countdown, setCountdown] = useState(60);
+  const [otpExpiresAt, setOtpExpiresAt] = useState(null);
+  const [resendAllowedAt, setResendAllowedAt] = useState(null);
+  const [otpCountdown, setOtpCountdown] = useState(0);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [error, setError] = useState("");
   const [infoMessage, setInfoMessage] = useState("");
 
-  // 60-second countdown timer for resend OTP
   useEffect(() => {
-    let timer = null;
-    if (countdown > 0) {
-      timer = setInterval(() => {
-        setCountdown((prev) => prev - 1);
-      }, 1000);
-    }
-    return () => {
-      if (timer) clearInterval(timer);
-    };
-  }, [countdown]);
+    if (mode !== "verify" || !otpExpiresAt) return undefined;
 
-  // Step 1: Verify Activation OTP
+    const syncTimers = () => {
+      const now = Date.now();
+      setOtpCountdown(Math.max(0, Math.ceil((otpExpiresAt - now) / 1000)));
+      if (resendAllowedAt) {
+        setResendCooldown(Math.max(0, Math.ceil((resendAllowedAt - now) / 1000)));
+      }
+    };
+
+    syncTimers();
+    const timer = setInterval(syncTimers, 500);
+    return () => clearInterval(timer);
+  }, [mode, otpExpiresAt, resendAllowedAt]);
+
+  const startOtpTimers = () => {
+    const now = Date.now();
+    setOtpExpiresAt(now + OTP_VALIDITY_SECONDS * 1000);
+    setResendAllowedAt(now + RESEND_COOLDOWN_SECONDS * 1000);
+    setOtpCountdown(OTP_VALIDITY_SECONDS);
+    setResendCooldown(RESEND_COOLDOWN_SECONDS);
+  };
+
+  // Step 1: Send Activation OTP to Registered Email via Backend
+  const handleSendOtp = async (e) => {
+    if (e) e.preventDefault();
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanEmail || !EMAIL_PATTERN.test(cleanEmail)) {
+      setError("Please enter a valid registered email address.");
+      return;
+    }
+
+    setError("");
+    setInfoMessage("");
+    setLoading(true);
+
+    try {
+      const res = await authService.resendActivationOtp(cleanEmail);
+      setEmail(cleanEmail);
+      setCode("");
+      startOtpTimers();
+      setInfoMessage(res.message || "A 6-digit activation OTP has been sent to your registered email.");
+      setMode("verify");
+    } catch (err) {
+      setError(err.message || "Failed to dispatch activation OTP. Please verify your registered email.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Step 2: Verify Activation OTP
   const handleVerifyOtp = async (e) => {
     if (e) e.preventDefault();
     const cleanEmail = email.trim().toLowerCase();
     const cleanCode = code.trim();
 
-    if (!cleanEmail) {
-      setError("Please enter your registered official email address.");
+    if (!cleanEmail || !EMAIL_PATTERN.test(cleanEmail)) {
+      setError("Please enter a valid registered email address.");
+      return;
+    }
+
+    if (otpCountdown <= 0) {
+      setError("This OTP has expired (05:00 limit reached). Please resend a new OTP.");
       return;
     }
 
     if (!cleanCode || cleanCode.length !== 6 || !/^\d{6}$/.test(cleanCode)) {
-      setError("Please enter the 6-digit numeric activation code.");
+      setError("Please enter the 6-digit numeric OTP sent to your email.");
       return;
     }
 
@@ -69,23 +125,26 @@ export default function AccountActivationModal({ initialEmail = "", onClose, onS
 
     try {
       const res = await authService.verifyActivationOtp({ email: cleanEmail, code: cleanCode });
-      setActivationToken(res.activationToken || "");
-      setInfoMessage(res.message || "Activation code verified! Please create your password.");
+      if (!res?.activationToken) {
+        throw new Error("Activation token was not issued. Please request a new OTP.");
+      }
+      setActivationToken(res.activationToken);
+      setInfoMessage(res.message || "Activation OTP verified! Please create your password.");
       setMode("createPassword");
     } catch (err) {
-      setError(err.message || "Invalid or expired activation code. Please check your email or contact the QMS Coordinator.");
+      setError(err.message || "Invalid or expired OTP. Please verify and try again.");
     } finally {
       setLoading(false);
     }
   };
 
-  // Step 2: Resend Activation OTP with 60-second cooldown
+  // Step 2b: Resend Activation OTP after cooldown / expiry
   const handleResend = async () => {
-    if (countdown > 0 || resendLoading) return;
+    if (resendCooldown > 0 || resendLoading) return;
     const cleanEmail = email.trim().toLowerCase();
 
-    if (!cleanEmail) {
-      setError("Please enter your registered email address to resend the code.");
+    if (!cleanEmail || !EMAIL_PATTERN.test(cleanEmail)) {
+      setError("Please enter a valid registered email address.");
       return;
     }
 
@@ -94,10 +153,11 @@ export default function AccountActivationModal({ initialEmail = "", onClose, onS
 
     try {
       const res = await authService.resendActivationOtp(cleanEmail);
-      setInfoMessage(res.message || "A new 6-digit activation code has been dispatched to your email.");
-      setCountdown(60);
+      setCode("");
+      startOtpTimers();
+      setInfoMessage(res.message || "A new 6-digit OTP has been sent to your registered email.");
     } catch (err) {
-      setError(err.message || "Failed to resend activation code. Please wait and try again.");
+      setError(err.message || "Failed to resend OTP. Please wait and try again.");
     } finally {
       setResendLoading(false);
     }
@@ -153,36 +213,16 @@ export default function AccountActivationModal({ initialEmail = "", onClose, onS
       maxWidth="480px"
     >
       <div style={{ padding: "8px 4px" }}>
-        {/* Step Indicator Header */}
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "20px" }}>
-          <div
-            style={{
-              width: "36px",
-              height: "36px",
-              borderRadius: "50%",
-              background: "#050B3B",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "#ffffff",
-              flexShrink: 0
-            }}
-          >
-            {mode === "done" ? <CheckCircle2 size={20} color="#22c55e" /> : <ShieldCheck size={20} />}
-          </div>
-          <div>
+        {mode === "createPassword" && (
+          <div style={{ marginBottom: "18px" }}>
             <h3 style={{ margin: 0, fontSize: "16px", fontWeight: "700", color: "#050B3B" }}>
-              {mode === "verify" && "Verify Invitation Code"}
-              {mode === "createPassword" && "Create Account Password"}
-              {mode === "done" && "Account Activated!"}
+              Create Account Password
             </h3>
             <p style={{ margin: "2px 0 0 0", fontSize: "12px", color: "#64748b" }}>
-              {mode === "verify" && "Enter the 6-digit OTP emailed by your QMS Coordinator"}
-              {mode === "createPassword" && "Configure your secure personal password"}
-              {mode === "done" && "Your account is now active and ready for login"}
+              Configure your secure personal password
             </p>
           </div>
-        </div>
+        )}
 
         {/* Global Error Banner */}
         {error && (
@@ -228,12 +268,12 @@ export default function AccountActivationModal({ initialEmail = "", onClose, onS
           </div>
         )}
 
-        {/* MODE 1: VERIFY ACTIVATION OTP */}
-        {mode === "verify" && (
-          <form onSubmit={handleVerifyOtp} style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+        {/* MODE 0: REQUEST ACTIVATION OTP */}
+        {mode === "request" && (
+          <form onSubmit={handleSendOtp} style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
             <div>
               <label style={{ display: "block", fontSize: "13px", fontWeight: "600", color: "#1e293b", marginBottom: "6px" }}>
-                Registered Official Email ID
+                Registered Email
               </label>
               <div style={{ position: "relative" }}>
                 <Mail
@@ -243,7 +283,10 @@ export default function AccountActivationModal({ initialEmail = "", onClose, onS
                 <input
                   type="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (error) setError("");
+                  }}
                   placeholder="your.email@cdac.in"
                   required
                   style={{
@@ -258,9 +301,98 @@ export default function AccountActivationModal({ initialEmail = "", onClose, onS
               </div>
             </div>
 
+            <div style={{ display: "flex", gap: "10px", marginTop: "6px" }}>
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={loading}
+                style={{
+                  flex: 1,
+                  padding: "10px",
+                  borderRadius: "6px",
+                  border: "1px solid #cbd5e1",
+                  background: "#ffffff",
+                  color: "#475569",
+                  fontWeight: "600",
+                  cursor: "pointer"
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={loading || !email.trim()}
+                style={{
+                  flex: 2,
+                  padding: "10px",
+                  borderRadius: "6px",
+                  border: "none",
+                  background: "#050B3B",
+                  color: "#ffffff",
+                  fontWeight: "600",
+                  cursor: loading || !email.trim() ? "not-allowed" : "pointer",
+                  opacity: loading || !email.trim() ? 0.7 : 1,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "6px"
+                }}
+              >
+                {loading && <Loader2 size={16} className="spin" />}
+                <span>{loading ? "Sending OTP..." : "Send OTP"}</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* MODE 1: VERIFY ACTIVATION OTP */}
+        {mode === "verify" && (
+          <form onSubmit={handleVerifyOtp} style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+            <div
+              style={{
+                background: "#f8fafc",
+                padding: "10px 14px",
+                borderRadius: "6px",
+                border: "1px solid #e2e8f0",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "12px"
+              }}
+            >
+              <div>
+                <span style={{ fontSize: "12px", color: "#64748b", display: "block" }}>Registered Email:</span>
+                <strong style={{ fontSize: "14px", color: "#050B3B" }}>{email}</strong>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("request");
+                  setCode("");
+                  setOtpExpiresAt(null);
+                  setResendAllowedAt(null);
+                  setOtpCountdown(0);
+                  setResendCooldown(0);
+                  setError("");
+                  setInfoMessage("");
+                }}
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: "#384FB8",
+                  fontSize: "12px",
+                  fontWeight: "600",
+                  cursor: "pointer",
+                  padding: 0
+                }}
+              >
+                Change
+              </button>
+            </div>
+
             <div>
               <label style={{ display: "block", fontSize: "13px", fontWeight: "600", color: "#1e293b", marginBottom: "6px" }}>
-                6-Digit Invitation OTP Code
+                Enter 6-Digit OTP
               </label>
               <div style={{ position: "relative" }}>
                 <KeyRound
@@ -269,9 +401,13 @@ export default function AccountActivationModal({ initialEmail = "", onClose, onS
                 />
                 <input
                   type="text"
+                  inputMode="numeric"
                   maxLength={6}
                   value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                  onChange={(e) => {
+                    setCode(e.target.value.replace(/\D/g, ""));
+                    if (error) setError("");
+                  }}
                   placeholder="• • • • • •"
                   required
                   style={{
@@ -286,19 +422,30 @@ export default function AccountActivationModal({ initialEmail = "", onClose, onS
                   }}
                 />
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "6px" }}>
-                <span style={{ fontSize: "12px", color: "#64748b" }}>Code valid for 5 minutes</span>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "8px", gap: "8px", flexWrap: "wrap" }}>
+                <span
+                  style={{
+                    fontSize: "12.5px",
+                    fontWeight: "600",
+                    color: otpCountdown <= 0 ? "#b91c1c" : "#050B3B",
+                    fontVariantNumeric: "tabular-nums"
+                  }}
+                >
+                  {otpCountdown > 0
+                    ? `Expires in ${formatTimer(otpCountdown)}`
+                    : "OTP expired (00:00)"}
+                </span>
                 <button
                   type="button"
                   onClick={handleResend}
-                  disabled={countdown > 0 || resendLoading}
+                  disabled={resendCooldown > 0 || resendLoading}
                   style={{
                     background: "none",
                     border: "none",
                     padding: 0,
-                    fontSize: "12px",
-                    color: countdown > 0 ? "#94a3b8" : "#384FB8",
-                    cursor: countdown > 0 ? "not-allowed" : "pointer",
+                    fontSize: "12.5px",
+                    color: resendCooldown > 0 ? "#94a3b8" : "#384FB8",
+                    cursor: resendCooldown > 0 ? "not-allowed" : "pointer",
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "4px",
@@ -310,7 +457,7 @@ export default function AccountActivationModal({ initialEmail = "", onClose, onS
                   ) : (
                     <RotateCw size={12} />
                   )}
-                  {countdown > 0 ? `Resend code in ${countdown}s` : "Resend code"}
+                  {resendCooldown > 0 ? `Resend OTP in ${resendCooldown}s` : "Resend OTP"}
                 </button>
               </div>
             </div>
@@ -334,7 +481,7 @@ export default function AccountActivationModal({ initialEmail = "", onClose, onS
               </button>
               <button
                 type="submit"
-                disabled={loading || !email.trim() || code.length !== 6}
+                disabled={loading || otpCountdown <= 0 || code.length !== 6}
                 style={{
                   flex: 2,
                   padding: "10px",
@@ -343,8 +490,8 @@ export default function AccountActivationModal({ initialEmail = "", onClose, onS
                   background: "#050B3B",
                   color: "#ffffff",
                   fontWeight: "600",
-                  cursor: loading || !email.trim() || code.length !== 6 ? "not-allowed" : "pointer",
-                  opacity: loading || !email.trim() || code.length !== 6 ? 0.7 : 1,
+                  cursor: loading || otpCountdown <= 0 || code.length !== 6 ? "not-allowed" : "pointer",
+                  opacity: loading || otpCountdown <= 0 || code.length !== 6 ? 0.7 : 1,
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -352,7 +499,7 @@ export default function AccountActivationModal({ initialEmail = "", onClose, onS
                 }}
               >
                 {loading && <Loader2 size={16} className="spin" />}
-                <span>Verify & Proceed</span>
+                <span>Verify and Proceed</span>
               </button>
             </div>
           </form>

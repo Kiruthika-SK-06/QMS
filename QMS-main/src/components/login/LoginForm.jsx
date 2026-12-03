@@ -289,10 +289,6 @@ export default function LoginForm() {
             </button>
           </div>
         </form>
-
-        <small className="login-footnote">
-          Centre for Development of Advanced Computing &bull; Quality Management System
-        </small>
       </div>
 
       {/* Forgot Password Modal */}

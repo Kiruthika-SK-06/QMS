@@ -107,6 +107,7 @@ export default function ExternalAudit() {
     logExternalAuditSchedule,
     shareExternalAuditSchedule,
     uploadExternalAuditNCDocs,
+    downloadExternalAuditNCDoc,
     closeCourseCoordinatorNC,
     closeExternalAuditProcess,
     currentUser,
@@ -153,21 +154,21 @@ export default function ExternalAudit() {
 
   const [submitting, setSubmitting] = useState(false);
 
-  // Form State: Modal 1 - Log Incoming External Audit Schedule (Email from External Auditor)
+  // Form State: Modal 1 - Log Incoming External Audit Schedule (filled manually, no autofill)
   const [logForm, setLogForm] = useState({
     title: "",
-    externalAgency: "TÜV SÜD South Asia Certification Body",
-    auditorName: "Lead External Auditor",
-    auditorTitle: "Lead External Auditor (ISO 9001:2015)",
-    auditorEmail: "robert.vance@tuvsud.com",
-    auditorPhone: "+91 98230 45678",
-    scope: "Annual surveillance evaluation of academic syllabus coverage, student feedback mechanisms, laboratory safety protocols, and institutional quality governance under ISO 9001:2015 Clauses 4-10.",
-    targetPeriod: "December 2026",
-    scheduledDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
-    scheduledTime: "09:30 AM",
-    emailSubject: "Official Notice: ISO 9001:2015 External Audit Schedule - Centre for Development of Advanced Computing Academic Quality",
-    emailBody: "Dear QMS Coordinator,\n\nThis email confirms that the ISO 9001:2015 External Surveillance Audit is scheduled for execution as indicated. I will visit your campus in person to audit the system. Please find attached the formal audit timetable and notify your academic course coordinators, Trust Head, and internal audit cell.\n\nRegards,\nLead External Auditor\nLead Auditor, TÜV SÜD South Asia",
-    planFileName: "TUV_ISO9001_External_Audit_Plan_2026.pdf"
+    externalAgency: "",
+    auditorName: "",
+    auditorTitle: "",
+    auditorEmail: "",
+    auditorPhone: "",
+    scope: "",
+    targetPeriod: "",
+    scheduledDate: "",
+    scheduledTime: "",
+    emailSubject: "",
+    emailBody: "",
+    planFileName: ""
   });
 
   // Form State: Modal 2 - Share Schedule to All Stakeholders
@@ -176,33 +177,35 @@ export default function ExternalAudit() {
     noticeMessage: ""
   });
 
-  // Form State: Modal 3 - Upload Scanned Copy of Paper NC Document (Shared to Course Coordinators ONLY)
+  // Form State: Modal 3 - Upload Scanned Copy of Paper NC Document
+  const [ncSelectedFile, setNcSelectedFile] = useState(null);
+  const [ncUploadError, setNcUploadError] = useState("");
   const [ncUploadForm, setNcUploadForm] = useState({
     fileName: "",
-    fileSize: "2.3 MB",
+    fileSize: "",
     summary: "",
     targetClosureDate: "",
-    findingClause: "ISO 9001:2015 Clause 8.5.1",
-    findingType: "Minor Non-Conformance",
-    findingDesc: "Lab log verification timestamps for experiments require physical instructor counter-signatures and digital archival.",
-    findingAssignee: "Course Coordinator"
+    findingClause: "",
+    findingType: "",
+    findingDesc: "",
+    findingAssignee: ""
   });
 
   // Form State: Modal 4 - Course Coordinator Closes NC Resolution
   const [courseCoordCloseForm, setCourseCoordCloseForm] = useState({
-    closedBy: activeUser?.name ? `${activeUser.name} (Course Coordinator)` : "Course Coordinator",
-    remarks: "Scanned paper NC document downloaded and reviewed. Root cause analysis conducted. Counter-signature protocols deployed across all course lab registers.",
-    actionPlan: "Standard Operating Procedure (SOP-ACA-04) revised. Dual signature verification initiated for all weekly practical experiment records."
+    closedBy: "",
+    remarks: "",
+    actionPlan: ""
   });
 
   // Form State: Modal 5 - External Auditor Approval & Final Process Closure
   const [closeProcessForm, setCloseProcessForm] = useState({
-    approvalMode: "Direct Office Visit (Auditor visited office in person)",
+    approvalMode: "",
     certificateNumber: "",
-    approvalDate: new Date().toISOString().split("T")[0],
-    recommendation: "Unconditional recommendation for issuance and continuation of ISO 9001:2015 Quality Management Certificate.",
-    remarks: "External Auditor validated all corrective actions and closed all open findings. Quality Management System endorsed.",
-    qmsRemarks: "All division corrective actions verified and accepted. Entire ISO 9001:2015 external audit process officially closed."
+    approvalDate: "",
+    recommendation: "",
+    remarks: "",
+    qmsRemarks: ""
   });
 
   // Auto-dismiss toast
@@ -215,22 +218,22 @@ export default function ExternalAudit() {
 
   const showToast = (msg) => setToastMessage(msg);
 
-  // Open Log Modal (Step 1)
+  // Open Log Modal (Step 1) — all fields blank for manual input
   const openLogModal = () => {
     setLogForm({
-      title: "ISO 9001:2015 Comprehensive External Surveillance Audit",
-      externalAgency: "TÜV SÜD South Asia Certification Body",
-      auditorName: "Lead External Auditor",
-      auditorTitle: "Lead External Auditor (ISO 9001:2015)",
-      auditorEmail: "robert.vance@tuvsud.com",
-      auditorPhone: "+91 98230 45678",
-      scope: "Annual surveillance evaluation of academic syllabus coverage, student feedback mechanisms, laboratory safety protocols, and institutional quality governance under ISO 9001:2015 Clauses 4-10.",
-      targetPeriod: "December 2026",
-      scheduledDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
-      scheduledTime: "09:30 AM",
-      emailSubject: "Official Notice: ISO 9001:2015 External Audit Schedule - Centre for Development of Advanced Computing Academic Quality",
-      emailBody: "Dear QMS Coordinator,\n\nThis email confirms that the ISO 9001:2015 External Surveillance Audit is scheduled for execution as indicated. I will visit your campus in person to audit the system. Please find attached the formal audit timetable and notify your academic course coordinators, Trust Head, and internal audit cell.\n\nRegards,\nLead External Auditor\nLead Auditor, TÜV SÜD South Asia",
-      planFileName: "TUV_ISO9001_External_Audit_Plan_2026.pdf"
+      title: "",
+      externalAgency: "",
+      auditorName: "",
+      auditorTitle: "",
+      auditorEmail: "",
+      auditorPhone: "",
+      scope: "",
+      targetPeriod: "",
+      scheduledDate: "",
+      scheduledTime: "",
+      emailSubject: "",
+      emailBody: "",
+      planFileName: ""
     });
     setShowLogModal(true);
   };
@@ -239,8 +242,8 @@ export default function ExternalAudit() {
   const openShareModal = (audit) => {
     setSelectedAudit(audit);
     setShareForm({
-      noticeSubject: `External Audit Notice: ${audit.title} on ${audit.scheduledDate}`,
-      noticeMessage: `All Course Coordinators, Trust Head, and Internal Auditor: Please be informed that ${audit.externalAgency} has scheduled an ISO 9001:2015 External Audit on ${audit.scheduledDate} at ${audit.scheduledTime}. The auditor will visit our office in person to audit the system. Please prepare course folders, student feedback logs, and practical lab manuals.`
+      noticeSubject: "",
+      noticeMessage: ""
     });
     setShowShareModal(true);
   };
@@ -248,15 +251,17 @@ export default function ExternalAudit() {
   // Open Upload Scanned Paper NC Modal (Step 3)
   const openUploadNCModal = (audit) => {
     setSelectedAudit(audit);
+    setNcSelectedFile(null);
+    setNcUploadError("");
     setNcUploadForm({
-      fileName: `${audit.id}_Scanned_Paper_NC_Report.pdf`,
-      fileSize: "2.3 MB",
-      summary: `Scanned copy of physical paper NC document handed over by External Auditor (${audit.leadAuditor?.name || "Lead Auditor"}) during campus office audit covering practical lab verification logs and curriculum records.`,
-      targetClosureDate: new Date(Date.now() + 21 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
-      findingClause: "ISO 9001:2015 Clause 8.5.1",
-      findingType: "Minor Non-Conformance",
-      findingDesc: "Course delivery schedules and practical lab exercise counter-signatures require standard digital archiving.",
-      findingAssignee: "Course Coordinator"
+      fileName: "",
+      fileSize: "",
+      summary: "",
+      targetClosureDate: "",
+      findingClause: "",
+      findingType: "",
+      findingDesc: "",
+      findingAssignee: ""
     });
     setShowUploadNCModal(true);
   };
@@ -265,9 +270,9 @@ export default function ExternalAudit() {
   const openCourseCoordCloseModal = (audit) => {
     setSelectedAudit(audit);
     setCourseCoordCloseForm({
-      closedBy: activeUser?.name ? `${activeUser.name} (Course Coordinator)` : "Course Coordinator",
-      remarks: "Scanned paper NC document downloaded and reviewed. Root cause analysis conducted. Counter-signature protocols deployed across all course lab registers.",
-      actionPlan: "Standard Operating Procedure (SOP-ACA-04) revised. Dual signature verification initiated for all weekly practical experiment records."
+      closedBy: "",
+      remarks: "",
+      actionPlan: ""
     });
     setShowCourseCoordCloseModal(true);
   };
@@ -275,15 +280,13 @@ export default function ExternalAudit() {
   // Open QMS Coordinator Close Process Modal (Step 5)
   const openCloseProcessModal = (audit) => {
     setSelectedAudit(audit);
-    const agencyCode = (audit.externalAgency || "CERT").slice(0, 3).toUpperCase();
-    const certNum = `ISO9001-${agencyCode}-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
     setCloseProcessForm({
-      approvalMode: "Direct Office Visit (Auditor visited office in person)",
-      certificateNumber: certNum,
-      approvalDate: new Date().toISOString().split("T")[0],
-      recommendation: "Unconditional recommendation for issuance and continuation of ISO 9001:2015 Quality Management Certificate.",
-      remarks: "External Auditor validated all corrective actions and closed all open findings. Quality Management System endorsed.",
-      qmsRemarks: "All division corrective actions verified and accepted. Entire ISO 9001:2015 external audit process officially closed."
+      approvalMode: "",
+      certificateNumber: "",
+      approvalDate: "",
+      recommendation: "",
+      remarks: "",
+      qmsRemarks: ""
     });
     setShowCloseProcessModal(true);
   };
@@ -330,33 +333,42 @@ export default function ExternalAudit() {
     e.preventDefault();
     if (!selectedAudit) return;
 
+    if (!ncSelectedFile || ncSelectedFile.size <= 0) {
+      setNcUploadError("Please select a valid NC document file before submitting.");
+      return;
+    }
+
+    setNcUploadError("");
     setSubmitting(true);
     try {
-      const summaryText = ncUploadForm.summary || "External Auditor on-site non-conformance observation report";
+      const summaryText = (ncUploadForm.summary || "").trim();
       const findings = [
         {
           id: `NC-EXT-${Date.now().toString().slice(-2)}`,
-          type: ncUploadForm.findingType || "Minor NC",
-          clause: ncUploadForm.findingClause || "ISO 9001:2015 Clause 8.5",
+          type: ncUploadForm.findingType || "Minor Non-Conformance",
+          clause: ncUploadForm.findingClause || "ISO 9001:2015",
           description: ncUploadForm.findingDesc || summaryText,
           assignedTo: ncUploadForm.findingAssignee || "Course Coordinator",
-          deadline: ncUploadForm.targetClosureDate || new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0],
+          deadline: ncUploadForm.targetClosureDate || "",
           status: "Pending Action"
         }
       ];
 
-      await uploadExternalAuditNCDocs(selectedAudit.id, {
-        fileName: ncUploadForm.fileName || "Scanned_NC_Document.pdf",
-        fileSize: ncUploadForm.fileSize || "1.8 MB",
-        summary: summaryText,
-        targetClosureDate: ncUploadForm.targetClosureDate || new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0],
-        findings
-      });
+      const formData = new FormData();
+      formData.append("file", ncSelectedFile);
+      formData.append("summary", summaryText);
+      if (ncUploadForm.targetClosureDate) {
+        formData.append("targetClosureDate", ncUploadForm.targetClosureDate);
+      }
+      formData.append("findings", JSON.stringify(findings));
 
+      await uploadExternalAuditNCDocs(selectedAudit.id, formData);
+
+      setNcSelectedFile(null);
       setShowUploadNCModal(false);
       showToast("Scanned copy of paper NC document uploaded and shared to Course Coordinators ONLY!");
     } catch (err) {
-      alert(err.message || "Failed to upload NC document");
+      setNcUploadError(err.message || "Failed to upload NC document");
     } finally {
       setSubmitting(false);
     }
@@ -406,70 +418,14 @@ export default function ExternalAudit() {
     }
   };
 
-  // Download official Scanned Paper NC Document
-  const handleDownloadNCDoc = (audit) => {
-    const nc = audit.ncDocument;
-    if (!nc) return;
-
-    const fileName = nc.fileName || `Scanned_Paper_NC_Report_${audit.id}.pdf`;
-    const textContent = `======================================================================
-CENTRE FOR DEVELOPMENT OF ADVANCED COMPUTING
-ISO 9001:2015 EXTERNAL AUDIT NON-CONFORMANCE (NC) REPORT
-(SCANNED COPY OF PHYSICAL PAPER DOCUMENT HANDED OVER AT CAMPUS OFFICE)
-======================================================================
-Audit ID            : ${audit.id}
-Audit Title         : ${audit.title}
-External Agency     : ${audit.externalAgency}
-Lead External Auditor: ${audit.leadAuditor?.name} (${audit.leadAuditor?.agency})
-Date of Office Audit: ${audit.scheduledDate}
-Paper NC Received   : In-Person Physical Handover at Campus Office
-Scanned & Uploaded  : ${nc.uploadedBy || "QMS Coordinator"} on ${nc.uploadedAt || "N/A"}
-Distribution Scope  : COURSE COORDINATORS ONLY (Restricted Document)
-Target Closure Date : ${nc.targetClosureDate || "2026-12-15"}
-======================================================================
-
-EXECUTIVE SUMMARY OF AUDIT FINDINGS:
-${nc.summary || "Physical non-conformance paper report handed over by External Auditor during campus office audit requiring root cause analysis and corrective actions."}
-
-AUDIT FINDINGS & NON-CONFORMANCE ITEMS:
-${(nc.findings || [])
-        .map(
-          (f, idx) =>
-            `Item #${idx + 1} [${f.type}]:
-  Finding ID   : ${f.id}
-  ISO Clause   : ${f.clause}
-  Description  : ${f.description}
-  Assigned To  : ${f.assignedTo}
-  Target Date  : ${f.deadline}
-  Status       : ${f.status}${f.resolutionRemarks ? `\n  Resolution   : ${f.resolutionRemarks}` : ""}`
-        )
-        .join("\n\n")}
-
-${audit.ncClosure?.closed
-        ? `======================================================================
-COURSE COORDINATOR CLOSURE DETAILS:
-Closed By     : ${audit.ncClosure.closedBy}
-Closed At     : ${audit.ncClosure.closedAt}
-Action Plan   : ${audit.ncClosure.actionPlan || "N/A"}
-Resolution Note: ${audit.ncClosure.remarks}
-======================================================================`
-        : ""
-      }
-
-NOTE: This document is distributed exclusively to Course Coordinators
-for immediate Root Cause Analysis (RCA) and Corrective Action Plan (CAPA).
-======================================================================
-`;
-    const blob = new Blob([textContent], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName.endsWith(".pdf") ? fileName.replace(".pdf", ".txt") : fileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    showToast(`Downloading scanned NC report: ${fileName}`);
+  // Download ONLY the actual uploaded Scanned Paper NC Document
+  const handleDownloadNCDoc = async (audit) => {
+    try {
+      await downloadExternalAuditNCDoc(audit.id);
+      showToast("Downloading uploaded NC document...");
+    } catch (err) {
+      alert(err.message || "The uploaded NC document file is missing or unavailable.");
+    }
   };
 
   // Download official ISO 9001 Certificate
@@ -617,7 +573,6 @@ Certified Compliant with International Standards - Centre for Development of Adv
           progress={85}
           tone="blue"
           direction="up"
-          hint="ISO 9001:2015 Annual Surveillance"
           onClick={() => setFilterStep("All")}
         />
 
@@ -627,7 +582,6 @@ Certified Compliant with International Standards - Centre for Development of Adv
           progress={100}
           tone="green"
           direction="up"
-          hint="Compliance Verified & Ratified"
           onClick={() => setFilterStep("Step 5")}
         />
 
@@ -637,7 +591,6 @@ Certified Compliant with International Standards - Centre for Development of Adv
           progress={60}
           tone="dark"
           direction="down"
-          hint="In-progress surveillance stages"
           onClick={() => setFilterStep("Step 2")}
         />
       </div>
@@ -720,20 +673,10 @@ Certified Compliant with International Standards - Centre for Development of Adv
                 }}
               >
                 {/* Audit Top Header Bar */}
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
-                  <span
-                    style={{
-                      padding: "3px 8px",
-                      background: "#eff6ff",
-                      color: "#1d4ed8",
-                      border: "1px solid #bfdbfe",
-                      borderRadius: "6px",
-                      fontSize: "12px",
-                      fontWeight: "700"
-                    }}
-                  >
-                    {audit.id}
-                  </span>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px", marginBottom: "6px" }}>
+                  <h3 style={{ margin: 0, fontSize: "16px", color: "#0f172a", fontWeight: "700" }}>
+                    {(audit.title || "").replace(/^ISO\s*(?:\d+(?::\d+)?)?\s*[-–:]?\s*/i, "").trim() || audit.title}
+                  </h3>
 
                   <span
                     style={{
@@ -761,11 +704,6 @@ Certified Compliant with International Standards - Centre for Development of Adv
                     {wf.badgeText}
                   </span>
                 </div>
-
-                {/* ISO Heading */}
-                <h3 style={{ margin: "12px 0 6px 0", fontSize: "16px", color: "#0f172a", fontWeight: "700" }}>
-                  {audit.title}
-                </h3>
 
                 {/* Audit Details: Audit Date, Time, and External Auditor */}
                 <div
@@ -796,14 +734,14 @@ Certified Compliant with International Standards - Centre for Development of Adv
                 </div>
 
                 {/* 5-Step Workflow Stepper Progress Tracker */}
-                <div style={{ margin: "16px 0", padding: "14px 16px", background: "#f8fafc", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", position: "relative" }}>
+                <div style={{ margin: "16px 0", padding: "14px 16px", background: "#f8fafc", borderRadius: "10px", border: "1px solid #e2e8f0", overflowX: "auto" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", position: "relative", minWidth: "520px" }}>
                     {[
-                      { num: 1, title: "1. Email Schedule Received", sub: "Ext. Auditor -> QMS" },
-                      { num: 2, title: "2. Shared & On-Site Audit", sub: "Auditor Visits Office" },
-                      { num: 3, title: "3. Scanned NC Uploaded", sub: "Course Coord Only" },
-                      { num: 4, title: "4. NC Closed by CC", sub: "Downloaded & Resolved" },
-                      { num: 5, title: "5. Auditor Approved & Closed", sub: "Email / Office Visit" }
+                      { num: 1, title: "1. Email Schedule Received" },
+                      { num: 2, title: "2. Shared & On-Site Audit" },
+                      { num: 3, title: "3. Scanned NC Uploaded" },
+                      { num: 4, title: "4. NC Closed by CC" },
+                      { num: 5, title: "5. Auditor Approved & Closed" }
                     ].map((stepItem, idx) => {
                       const isComplete = wf.step > stepItem.num;
                       const isCurrent = wf.step === stepItem.num;
@@ -840,7 +778,6 @@ Certified Compliant with International Standards - Centre for Development of Adv
                             >
                               {stepItem.title}
                             </span>
-                            <span style={{ fontSize: "9.5px", color: "#94a3b8", textAlign: "center" }}>{stepItem.sub}</span>
                           </div>
 
                           {idx < 4 && (
@@ -849,7 +786,7 @@ Certified Compliant with International Standards - Centre for Development of Adv
                                 flex: 0.8,
                                 height: "2px",
                                 background: wf.step > stepItem.num ? "#16a34a" : "#e2e8f0",
-                                margin: "0 4px 18px 4px"
+                                margin: "0 4px 14px 4px"
                               }}
                             />
                           )}
@@ -864,7 +801,7 @@ Certified Compliant with International Standards - Centre for Development of Adv
                 <div
                   style={{
                     display: "flex",
-                    justifyContent: "space-between",
+                    justifyContent: "flex-end",
                     alignItems: "center",
                     flexWrap: "wrap",
                     gap: "10px",
@@ -872,23 +809,7 @@ Certified Compliant with International Standards - Centre for Development of Adv
                     borderTop: "1px solid #f1f5f9"
                   }}
                 >
-                  {/* Left: View details */}
-                  <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      onClick={() => {
-                        setSelectedAudit(audit);
-                        setShowDetailModal(true);
-                      }}
-                      style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12.5px" }}
-                    >
-                      <Eye size={14} />
-                      <span>Audit Overview</span>
-                    </button>
-                  </div>
-
-                  {/* Right: Step-by-Step Workflow Actions (Enforcing previous step completion) */}
+                  {/* Step-by-Step Workflow Actions (Enforcing previous step completion) */}
                   <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
                     {/* STEP 1 -> STEP 2: QMS Coordinator shares received email & schedule to Course Coordinators, Trust Head, and Internal Auditor */}
                     {wf.step === 1 && isQMSCoordinator && (
@@ -1200,9 +1121,29 @@ Certified Compliant with International Standards - Centre for Development of Adv
       {showUploadNCModal && selectedAudit && (
         <Modal
           title="Upload NC Documents"
-          onClose={() => setShowUploadNCModal(false)}
+          onClose={() => {
+            setNcSelectedFile(null);
+            setNcUploadError("");
+            setShowUploadNCModal(false);
+          }}
         >
-          <form onSubmit={handleUploadNCSubmit}>
+          <form onSubmit={handleUploadNCSubmit} noValidate>
+            {ncUploadError && (
+              <div
+                role="alert"
+                style={{
+                  padding: "10px 12px",
+                  background: "#fef2f2",
+                  border: "1px solid #fecaca",
+                  borderRadius: "6px",
+                  color: "#991b1b",
+                  fontSize: "13px",
+                  marginBottom: "12px"
+                }}
+              >
+                {ncUploadError}
+              </div>
+            )}
             <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
               <label>
                 <span style={{ display: "block", marginBottom: "4px", fontWeight: "600", fontSize: "13px" }}>
@@ -1213,22 +1154,17 @@ Certified Compliant with International Standards - Centre for Development of Adv
                   required
                   accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
                   onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      setNcUploadForm({
-                        ...ncUploadForm,
-                        fileName: file.name,
-                        fileSize: `${(file.size / (1024 * 1024)).toFixed(1)} MB`
-                      });
-                    }
+                    const file = e.target.files?.[0] || null;
+                    setNcSelectedFile(file);
+                    setNcUploadError("");
+                    setNcUploadForm({
+                      ...ncUploadForm,
+                      fileName: file ? file.name : "",
+                      fileSize: file ? `${(file.size / 1024).toFixed(1)} KB` : ""
+                    });
                   }}
                   style={{ width: "100%", padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
                 />
-                {ncUploadForm.fileName && (
-                  <span style={{ display: "block", marginTop: "4px", fontSize: "12px", color: "var(--muted)" }}>
-                    Selected file: {ncUploadForm.fileName} ({ncUploadForm.fileSize})
-                  </span>
-                )}
               </label>
 
               <label>
@@ -1247,7 +1183,15 @@ Certified Compliant with International Standards - Centre for Development of Adv
             </div>
 
             <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "18px" }}>
-              <button type="button" className="secondary-button" onClick={() => setShowUploadNCModal(false)}>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setNcSelectedFile(null);
+                  setNcUploadError("");
+                  setShowUploadNCModal(false);
+                }}
+              >
                 Cancel
               </button>
               <button type="submit" className="primary-button btn-blue" disabled={submitting} style={{ background: "#b45309" }}>

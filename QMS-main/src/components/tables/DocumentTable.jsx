@@ -14,14 +14,16 @@ export default function DocumentTable({ items = [], review = false, onEdit, onDe
   const [reviewComments, setReviewComments] = useState("");
   const [submittingReview, setSubmittingReview] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   const canEdit = currentUser?.role !== "employee" && currentUser?.role !== "auditor" && currentUser?.role !== "Head";
   const canDelete = currentUser?.role === "qm";
   const canReview = currentUser?.role === "qm";
 
   const handleConfirmDelete = async () => {
-    if (!docToDelete) return;
+    if (!docToDelete || deleting) return;
     setDeleting(true);
+    setDeleteError("");
     try {
       if (onDelete) {
         await onDelete(docToDelete);
@@ -31,7 +33,7 @@ export default function DocumentTable({ items = [], review = false, onEdit, onDe
       setDocToDelete(null);
     } catch (err) {
       console.error("Failed to delete document:", err);
-      alert(err.message || "Failed to delete document");
+      setDeleteError(err?.message || "Failed to delete document");
     } finally {
       setDeleting(false);
     }
@@ -72,7 +74,6 @@ export default function DocumentTable({ items = [], review = false, onEdit, onDe
                   <td>
                     <NavLink className="table-link" to={`/documents/${document.id}`}>
                       <strong>{document.name}</strong>
-                      <small>{document.id}</small>
                     </NavLink>
                   </td>
                   <td>{document.type}</td>
@@ -109,7 +110,11 @@ export default function DocumentTable({ items = [], review = false, onEdit, onDe
                         <button
                           type="button"
                           className="row-action"
-                          onClick={() => setDocToDelete(document)}
+                          onClick={() => {
+                            setDeleting(false);
+                            setDeleteError("");
+                            setDocToDelete(document);
+                          }}
                           style={{ cursor: "pointer", color: "#ef4444" }}
                           title={`Delete ${document.name}`}
                         >
@@ -239,9 +244,30 @@ export default function DocumentTable({ items = [], review = false, onEdit, onDe
       {docToDelete && (
         <Modal
           title={`Delete ${docToDelete.type === "Templates" ? "Template" : "Document"}`}
-          onClose={() => setDocToDelete(null)}
+          onClose={() => {
+            if (!deleting) {
+              setDeleteError("");
+              setDocToDelete(null);
+            }
+          }}
         >
           <div style={{ padding: "6px 0" }}>
+            {deleteError && (
+              <div
+                role="alert"
+                style={{
+                  padding: "10px 12px",
+                  background: "#fef2f2",
+                  border: "1px solid #fecaca",
+                  borderRadius: "6px",
+                  color: "#991b1b",
+                  fontSize: "13px",
+                  marginBottom: "14px"
+                }}
+              >
+                {deleteError}
+              </div>
+            )}
             <div style={{ display: "flex", gap: "12px", alignItems: "flex-start", marginBottom: "16px" }}>
               <div
                 style={{
@@ -263,7 +289,7 @@ export default function DocumentTable({ items = [], review = false, onEdit, onDe
                   Confirm Permanent Deletion
                 </h4>
                 <p style={{ margin: 0, fontSize: "14px", color: "#475569", lineHeight: "1.5" }}>
-                  Are you sure you want to delete <strong>{docToDelete.name}</strong> ({docToDelete.id})? This will remove the controlled record from the library and log an audit trail entry.
+                  Are you sure you want to delete <strong>{docToDelete.name}</strong>? This will remove the controlled record from the library and log an audit trail entry.
                 </p>
               </div>
             </div>
@@ -275,15 +301,17 @@ export default function DocumentTable({ items = [], review = false, onEdit, onDe
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => setDocToDelete(null)}
+                onClick={() => {
+                  setDeleteError("");
+                  setDocToDelete(null);
+                }}
                 disabled={deleting}
               >
                 Cancel
               </button>
               <button
                 type="button"
-                className="primary-button"
-                style={{ background: "#dc2626", borderColor: "#dc2626" }}
+                className="primary-button btn-red"
                 disabled={deleting}
                 onClick={handleConfirmDelete}
               >

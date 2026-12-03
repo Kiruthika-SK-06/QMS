@@ -228,19 +228,13 @@ export default function ManagementReviewMeeting() {
   const [planForm, setPlanForm] = useState({
     title: "",
     description: "",
-    targetMonth: "November 2026",
+    targetMonth: "",
     scheduledDate: "",
-    scheduledTime: "10:30 AM",
+    scheduledTime: "",
     department: "Academic Quality & Compliance",
-    process: "All Processes (Comprehensive Academic Quality Review)",
-    requestApprovalImmediately: true,
-    agenda: [
-      "Review of previous MRM action items & closure status",
-      "Analysis of student semester feedback & satisfaction index",
-      "Course delivery milestones and practical lab examination results",
-      "Resource allocation, software licenses & computing server capacity",
-      "Recommendations for continual curriculum modernization"
-    ],
+    process: "",
+    requestApprovalImmediately: false,
+    agenda: [],
     attendees: [
       "QMS Coordinator",
       "Trust Head",
@@ -263,24 +257,9 @@ export default function ManagementReviewMeeting() {
     fileType: "application/pdf",
     fileData: null,
     summary: "",
-    discussionPoints: [
-      "Course delivery completion reviewed across all departments.",
-      "Internal audit gaps in course lab manuals addressed.",
-      "Student satisfaction indices evaluated."
-    ],
-    actionItems: [
-      {
-        id: "ACT-01",
-        task: "Incorporate updated course delivery modules into syllabus",
-        assignee: "Course Coordinator",
-        deadline: "2026-11-30",
-        status: "In Progress"
-      }
-    ],
-    decisions: [
-      "Approved student industrial mentorship workshops for Q4.",
-      "Sanctioned compute server infrastructure expansion."
-    ]
+    discussionPoints: [],
+    actionItems: [],
+    decisions: []
   });
   const [selectedFileObj, setSelectedFileObj] = useState(null);
 
@@ -299,19 +278,13 @@ export default function ManagementReviewMeeting() {
     setPlanForm({
       title: "",
       description: "",
-      targetMonth: "November 2026",
-      scheduledDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
-      scheduledTime: "10:30 AM",
+      targetMonth: "",
+      scheduledDate: "",
+      scheduledTime: "",
       department: "Academic Quality & Compliance",
-      process: "All Processes (Comprehensive Academic Quality Review)",
-      requestApprovalImmediately: true,
-      agenda: [
-        "Review of previous MRM action items & closure status",
-        "Analysis of student semester feedback & satisfaction index",
-        "Course delivery milestones and practical lab examination results",
-        "Resource allocation, software licenses & computing server capacity",
-        "Recommendations for continual curriculum modernization"
-      ],
+      process: "",
+      requestApprovalImmediately: false,
+      agenda: [],
       attendees: [
         "QMS Coordinator",
         "Trust Head",
@@ -321,13 +294,14 @@ export default function ManagementReviewMeeting() {
         "Course Coordinator (Cyber Security)"
       ]
     });
+    setNewAgendaItem("");
     setShowPlanModal(true);
   };
 
   const openApprovalModal = (mrm) => {
     setSelectedMRM(mrm);
     setApprovalDecision("approve");
-    setApprovalRemarks("Meeting objectives, scheduled date, and participant list fully ratified.");
+    setApprovalRemarks("");
     setShowApprovalModal(true);
   };
 
@@ -339,38 +313,16 @@ export default function ManagementReviewMeeting() {
   const openUploadMoMModal = (mrm) => {
     setSelectedMRM(mrm);
     setMomUploadForm({
-      fileName: `MRM_${mrm.id}_MoM.pdf`,
-      fileSize: "2.4 MB",
+      fileName: "",
+      fileSize: "",
       fileType: "application/pdf",
       fileData: null,
-      summary: `Minutes of Meeting recorded for "${mrm.title}". Meeting objectives accomplished, curriculum milestones ratified, and action items assigned.`,
-      discussionPoints: [
-        "Course delivery milestones and practical examination completion evaluated.",
-        "Student semester feedback reviewed with 94.2% satisfaction index.",
-        "Internal audit observations addressed and closed."
-      ],
-      actionItems: [
-        {
-          id: "ACT-01",
-          task: "Integrate revised practical lab assignments into semester schedule",
-          assignee: "Course Coordinator",
-          deadline: "2026-11-25",
-          status: "In Progress"
-        },
-        {
-          id: "ACT-02",
-          task: "Upgrade cloud server compute infrastructure for AI laboratory",
-          assignee: "IT Infrastructure Support",
-          deadline: "2026-11-15",
-          status: "Completed"
-        }
-      ],
-      decisions: [
-        "Ratified curriculum enhancements for current academic semester.",
-        "Approved student industrial mentorship workshops for Q4."
-      ]
+      summary: "",
+      discussionPoints: [],
+      actionItems: [],
+      decisions: []
     });
-    setSelectedFileObj({ name: `MRM_${mrm.id}_MoM.pdf`, size: 2450000 });
+    setSelectedFileObj(null);
     setShowUploadMoMModal(true);
   };
 
@@ -382,8 +334,8 @@ export default function ManagementReviewMeeting() {
   // Submit Stage 1: Plan Meeting
   const handlePlanSubmit = async (e) => {
     e.preventDefault();
-    if (!planForm.title.trim() || !planForm.scheduledDate) {
-      alert("Please enter a meeting title and scheduled date.");
+    if (!planForm.title.trim() || !planForm.process || !planForm.scheduledDate || !planForm.scheduledTime.trim()) {
+      alert("Please fill in Meeting Title, Associated Quality Process, Scheduled Date, and Scheduled Time.");
       return;
     }
 
@@ -393,11 +345,7 @@ export default function ManagementReviewMeeting() {
       setShowPlanModal(false);
       setFilterStep("All");
       setSearchParams({});
-      showToast(
-        planForm.requestApprovalImmediately
-          ? "MRM planned and shared to Trust Head for approval!"
-          : "MRM meeting planned and scheduled successfully!"
-      );
+      showToast("MRM meeting planned and scheduled successfully!");
     } catch (err) {
       alert(err.message || "Failed to plan meeting");
     } finally {
@@ -467,6 +415,10 @@ export default function ManagementReviewMeeting() {
   const handleUploadMoMSubmit = async (e) => {
     e.preventDefault();
     if (!selectedMRM) return;
+    if (!selectedFileObj && !momUploadForm.fileName) {
+      alert("Please select an MoM document file to publish.");
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -669,27 +621,27 @@ Controlled Document - Published for all Course Staff and Auditors
       <div className="stats-grid three-col" style={{ marginBottom: "20px" }}>
         {isCourseCoordinator ? (
           <>
-            <StatCard label="Scheduled Meetings" value={`${scheduledCount} Sessions`} tone="blue" direction="up" hint="Notified meetings to attend" />
-            <StatCard label="MoM Published" value={`${momPublishedCount} Published`} tone="teal" direction="up" hint="Official minutes available" />
-            <StatCard label="My Assigned Actions" value={`${myAssignedActionsCount} Actions`} tone="dark" direction="up" hint="Action items assigned to you" />
+            <StatCard label="Scheduled Meetings" value={`${scheduledCount} Sessions`} tone="blue" direction="up" />
+            <StatCard label="MoM Published" value={`${momPublishedCount} Published`} tone="teal" direction="up" />
+            <StatCard label="My Assigned Actions" value={`${myAssignedActionsCount} Actions`} tone="dark" direction="up" />
           </>
         ) : isInternalAuditor ? (
           <>
-            <StatCard label="Total Review Meetings" value={`${visibleMRMs.length} Sessions`} tone="blue" direction="up" hint="All accessible MRMs" />
-            <StatCard label="Scheduled Meetings" value={`${scheduledCount} Scheduled`} tone="teal" direction="up" hint="Notified meetings to attend" />
-            <StatCard label="MoM Published" value={`${momPublishedCount} Published`} tone="green" direction="up" hint="Official minutes recorded" />
+            <StatCard label="Total Review Meetings" value={`${visibleMRMs.length} Sessions`} tone="blue" direction="up" />
+            <StatCard label="Scheduled Meetings" value={`${scheduledCount} Scheduled`} tone="teal" direction="up" />
+            <StatCard label="MoM Published" value={`${momPublishedCount} Published`} tone="green" direction="up" />
           </>
         ) : isTrustHead ? (
           <>
-            <StatCard label="Total Review Meetings" value={`${totalMeetings} Sessions`} tone="blue" direction="up" hint="All accessible MRMs" />
-            <StatCard label="MoM Published" value={`${momPublishedCount} Published`} tone="teal" direction="up" hint="Official meeting minutes published" />
-            <StatCard label="Pending My Approval" value={`${pendingApprovalCount} Pending`} tone="dark" direction="down" hint="Action required to review & approve" />
+            <StatCard label="Total Review Meetings" value={`${totalMeetings} Sessions`} tone="blue" direction="up" />
+            <StatCard label="MoM Published" value={`${momPublishedCount} Published`} tone="teal" direction="up" />
+            <StatCard label="Pending My Approval" value={`${pendingApprovalCount} Pending`} tone="dark" direction="down" />
           </>
         ) : (
           <>
-            <StatCard label="Total Review Meetings" value={`${totalMeetings} Sessions`} tone="blue" direction="up" hint="Institutional Quality Reviews" />
-            <StatCard label="MoM Published" value={`${momPublishedCount} Published`} tone="teal" direction="up" hint="Minutes recorded & published" />
-            <StatCard label="Pending Approval & Notice" value={`${pendingApprovalCount + readyToEmailCount} Pending`} tone="dark" direction="down" hint="Approval or Notification needed" />
+            <StatCard label="Total Review Meetings" value={`${totalMeetings} Sessions`} tone="blue" direction="up" />
+            <StatCard label="MoM Published" value={`${momPublishedCount} Published`} tone="teal" direction="up" />
+            <StatCard label="Pending Approval & Notice" value={`${pendingApprovalCount + readyToEmailCount} Pending`} tone="dark" direction="down" />
           </>
         )}
       </div>
@@ -788,37 +740,6 @@ Controlled Document - Published for all Course Staff and Auditors
                 {/* Meeting Top Bar */}
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
                   <div style={{ flex: 1, minWidth: "260px" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px", flexWrap: "wrap" }}>
-                      <span
-                        style={{
-                          fontFamily: "'Roboto Mono', monospace",
-                          fontSize: "12px",
-                          fontWeight: "700",
-                          color: "#2563eb",
-                          background: "#eff6ff",
-                          padding: "2px 8px",
-                          borderRadius: "4px",
-                          border: "1px solid #bfdbfe",
-                          display: "inline-flex",
-                          alignItems: "center"
-                        }}
-                      >
-                        {mrm.id}
-                      </span>
-                      <span
-                        style={{
-                          fontSize: "11px",
-                          fontWeight: "600",
-                          color: "#475569",
-                          background: "#f1f5f9",
-                          padding: "2px 8px",
-                          borderRadius: "4px",
-                          border: "1px solid #e2e8f0"
-                        }}
-                      >
-                        Process: {mrm.process || "All Processes (Comprehensive Academic Quality Review)"}
-                      </span>
-                    </div>
                     <h3 style={{ margin: 0, fontSize: "17px", fontWeight: "700", color: "#0f172a" }}>
                       {mrm.title}
                     </h3>
@@ -1062,29 +983,17 @@ Controlled Document - Published for all Course Staff and Auditors
                       </span>
                     )}
 
-                    {/* STEP 4: MoM File Uploaded -> Downloadable & Viewable by EVERYONE */}
+                    {/* STEP 4: MoM File Uploaded -> Downloadable by EVERYONE */}
                     {wf.step === 4 && (
-                      <>
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          onClick={() => openMoMPreviewModal(mrm)}
-                          style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "13px" }}
-                        >
-                          <FileText size={14} />
-                          <span>View MoM Summary</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          className="primary-button btn-green"
-                          onClick={() => handleDownloadMoM(mrm)}
-                          style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "13px" }}
-                        >
-                          <FileDown size={15} />
-                          <span>Download MoM File</span>
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        className="primary-button btn-green"
+                        onClick={() => handleDownloadMoM(mrm)}
+                        style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "13px" }}
+                      >
+                        <FileDown size={15} />
+                        <span>Download MoM File</span>
+                      </button>
                     )}
                   </div>
                 </div>
@@ -1118,63 +1027,53 @@ Controlled Document - Published for all Course Staff and Auditors
                 />
               </label>
 
-              <label style={{ gridColumn: "span 2" }}>
+              <label style={{ gridColumn: "1 / -1" }}>
                 <span style={{ display: "block", marginBottom: "4px", fontWeight: "600", fontSize: "13px" }}>
                   Associated Quality Process <span style={{ color: "#ef4444" }}>*</span>
                 </span>
                 <CustomSelect
-                  value={planForm.process || "All Processes (Comprehensive Academic Quality Review)"}
+                  value={planForm.process}
                   onChange={(e) => setPlanForm({ ...planForm, process: e.target.value })}
                   options={[
-                    { value: "All Processes (Comprehensive Academic Quality Review)", label: "All Processes (Comprehensive Academic Quality Review)" },
+                    { value: "", label: "Select Associated Quality Process" },
+                    { value: "All Processes", label: "All Processes" },
                     { value: "Quality Review & MRM", label: "Quality Review & MRM" },
                     ...(processes || []).map((p) => ({
                       value: p.name,
-                      label: `${p.name} (${p.id})`
+                      label: p.name
                     }))
                   ]}
                 />
               </label>
 
-              <label>
-                <span style={{ display: "block", marginBottom: "4px", fontWeight: "600", fontSize: "13px" }}>
-                  Scheduled Date <span style={{ color: "#ef4444" }}>*</span>
-                </span>
-                <input
-                  type="date"
-                  required
-                  value={planForm.scheduledDate}
-                  onChange={(e) => setPlanForm({ ...planForm, scheduledDate: e.target.value })}
-                  style={{ width: "100%", padding: "9px 12px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
-                />
-              </label>
+              <div style={{ gridColumn: "1 / -1", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px" }}>
+                <label>
+                  <span style={{ display: "block", marginBottom: "4px", fontWeight: "600", fontSize: "13px" }}>
+                    Scheduled Date <span style={{ color: "#ef4444" }}>*</span>
+                  </span>
+                  <input
+                    type="date"
+                    required
+                    value={planForm.scheduledDate}
+                    onChange={(e) => setPlanForm({ ...planForm, scheduledDate: e.target.value })}
+                    style={{ width: "100%", padding: "9px 12px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
+                  />
+                </label>
 
-              <label>
-                <span style={{ display: "block", marginBottom: "4px", fontWeight: "600", fontSize: "13px" }}>
-                  Scheduled Time <span style={{ color: "#ef4444" }}>*</span>
-                </span>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. 10:30 AM"
-                  value={planForm.scheduledTime}
-                  onChange={(e) => setPlanForm({ ...planForm, scheduledTime: e.target.value })}
-                  style={{ width: "100%", padding: "9px 12px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
-                />
-              </label>
-
-              <label style={{ gridColumn: "1 / -1" }}>
-                <span style={{ display: "block", marginBottom: "4px", fontWeight: "600", fontSize: "13px" }}>
-                  Target Month / Period
-                </span>
-                <input
-                  type="text"
-                  placeholder="e.g. November 2026"
-                  value={planForm.targetMonth}
-                  onChange={(e) => setPlanForm({ ...planForm, targetMonth: e.target.value })}
-                  style={{ width: "100%", padding: "9px 12px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
-                />
-              </label>
+                <label>
+                  <span style={{ display: "block", marginBottom: "4px", fontWeight: "600", fontSize: "13px" }}>
+                    Scheduled Time <span style={{ color: "#ef4444" }}>*</span>
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. 10:30 AM"
+                    value={planForm.scheduledTime}
+                    onChange={(e) => setPlanForm({ ...planForm, scheduledTime: e.target.value })}
+                    style={{ width: "100%", padding: "9px 12px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
+                  />
+                </label>
+              </div>
             </div>
 
             {/* Agenda Items */}
@@ -1240,18 +1139,6 @@ Controlled Document - Published for all Course Staff and Auditors
               </div>
             </div>
 
-            {/* Immediate approval checkbox */}
-            <div style={{ marginTop: "16px", padding: "12px", background: "#f0fdf4", borderRadius: "8px", border: "1px solid #bbf7d0" }}>
-              <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", fontSize: "13px", color: "#166534" }}>
-                <input
-                  type="checkbox"
-                  checked={planForm.requestApprovalImmediately}
-                  onChange={(e) => setPlanForm({ ...planForm, requestApprovalImmediately: e.target.checked })}
-                />
-                <span>Submit to Trust Head for formal approval immediately</span>
-              </label>
-            </div>
-
             <div className="modal-actions" style={{ marginTop: "24px", display: "flex", justifyContent: "flex-end", gap: "10px" }}>
               <button
                 type="button"
@@ -1286,7 +1173,6 @@ Controlled Document - Published for all Course Staff and Auditors
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
                 <div><strong>Scheduled Date:</strong> {selectedMRM.scheduledDate} at {selectedMRM.scheduledTime || "10:30 AM"}</div>
                 <div><strong>Planner:</strong> {selectedMRM.plannedBy || "QMS Coordinator"}</div>
-                <div><strong>Target Period:</strong> {selectedMRM.targetMonth || "Q4"}</div>
               </div>
 
               <div style={{ marginTop: "10px" }}>

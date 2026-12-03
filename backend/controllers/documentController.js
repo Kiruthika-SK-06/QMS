@@ -179,26 +179,72 @@ export const createDocument = async (req, res) => {
   }
 };
 
+const removeUploadedFile = (file) => {
+  if (file?.path && fs.existsSync(file.path)) {
+    try {
+      fs.unlinkSync(file.path);
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+};
+
+const MIME_BY_EXT = {
+  ".pdf": "application/pdf",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".txt": "text/plain; charset=utf-8",
+  ".rtf": "application/rtf",
+  ".csv": "text/csv; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg"
+};
+
 // POST /api/documents/upload (Upload controlled document with actual file)
 export const uploadDocument = async (req, res) => {
+  const file = req.file;
   try {
-    const file = req.file;
+    if (!file) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid document file is required. Please select a file to upload."
+      });
+    }
+
+    if (typeof file.size === "number" && file.size <= 0) {
+      removeUploadedFile(file);
+      return res.status(400).json({
+        success: false,
+        message: "Uploaded file is empty. Please select a non-empty document file."
+      });
+    }
+
     const { id: requestedId, name, title, type, process, description, owner } = req.body;
-    const docName = (name || title || (file ? file.originalname.replace(/\.[^/.]+$/, "") : "")).trim();
+    const docName = (name || title || file.originalname.replace(/\.[^/.]+$/, "")).trim();
 
     if (!docName || !process) {
+      removeUploadedFile(file);
       return res.status(400).json({
         success: false,
         message: "Document name/title and process are required"
       });
     }
 
-    if (!requireDbConnection(res, "Database connection unavailable. Cannot upload document.")) return;
+    if (!requireDbConnection(res, "Database connection unavailable. Cannot upload document.")) {
+      removeUploadedFile(file);
+      return;
+    }
 
     const explicitId = typeof requestedId === "string" ? requestedId.trim() : "";
     if (explicitId) {
       const existsInDb = await Document.exists({ id: explicitId });
       if (existsInDb) {
+        removeUploadedFile(file);
         return res.status(409).json({
           success: false,
           message: `Document with ID '${explicitId}' already exists.`
@@ -214,8 +260,8 @@ export const uploadDocument = async (req, res) => {
     });
 
     const docId = explicitId || (await generateDocumentId());
-    const fileUrl = file ? `/uploads/${file.filename}` : "";
-    const fileSizeStr = file ? `${(file.size / 1024).toFixed(1)} KB` : "0 KB";
+    const fileUrl = `/uploads/${file.filename}`;
+    const fileSizeStr = `${(file.size / 1024).toFixed(1)} KB`;
 
     const newDocData = {
       id: docId,
@@ -229,13 +275,13 @@ export const uploadDocument = async (req, res) => {
       owner: authorName,
       updated: dateStr,
       updatedBy: authorName,
-      description: description || (file ? `Uploaded controlled file: ${file.originalname}` : "Controlled QMS document."),
+      description: description || `Uploaded controlled file: ${file.originalname}`,
       fileUrl,
-      fileName: file ? file.filename : "",
-      originalName: file ? file.originalname : "",
+      fileName: file.filename,
+      originalName: file.originalname,
       fileSize: fileSizeStr,
-      mimeType: file ? file.mimetype : "",
-      storagePath: file ? file.path : "",
+      mimeType: file.mimetype,
+      storagePath: file.path,
       versions: [
         {
           version: "1.0",
@@ -243,9 +289,9 @@ export const uploadDocument = async (req, res) => {
           author: authorName,
           uploadedBy: authorName,
           status: "Current",
-          notes: file ? `Uploaded file ${file.originalname}` : "Initial controlled release",
+          notes: `Uploaded file ${file.originalname}`,
           fileUrl,
-          fileName: file ? file.filename : "",
+          fileName: file.filename,
           fileSize: fileSizeStr
         }
       ]
@@ -260,7 +306,7 @@ export const uploadDocument = async (req, res) => {
     await recordActivity({
       title: "Document Control",
       text: `Controlled file '${docName}' (${docId}) uploaded by ${authorName}`,
-      detail: `File: ${file ? file.originalname : "Digital metadata"} | Size: ${fileSizeStr}`,
+      detail: `File: ${file.originalname} | Size: ${fileSizeStr}`,
       actor: authorName,
       role: req.user?.role || "owner",
       tone: "blue"
@@ -268,7 +314,7 @@ export const uploadDocument = async (req, res) => {
 
     await logNotification({
       title: `Controlled File Uploaded: ${docName}`,
-      text: `${authorName} uploaded '${file ? file.originalname : docName}' for ${process}.`,
+      text: `${authorName} uploaded '${file.originalname}' for ${process}.`,
       targetRole: "all"
     });
 
@@ -280,6 +326,7 @@ export const uploadDocument = async (req, res) => {
       document: createdObj
     });
   } catch (error) {
+    removeUploadedFile(file);
     console.error("uploadDocument error:", error);
     if (isDuplicateKeyError(error)) {
       return res.status(409).json({ success: false, message: "Document ID already exists." });
@@ -575,7 +622,7 @@ export const updateDocumentStatus = async (req, res) => {
   }
 };
 
-// GET /api/documents/:id/download (Download actual file from disk or certificate extract)
+// GET /api/documents/:id/download (Retrieve actual uploaded file from storage)
 export const downloadDocument = async (req, res) => {
   try {
     if (!requireDbConnection(res, "Database connection unavailable. Cannot download document.")) return;
@@ -585,40 +632,29 @@ export const downloadDocument = async (req, res) => {
       return res.status(404).json({ success: false, message: "Document not found in database" });
     }
 
-    // If actual uploaded file exists on disk, serve it directly
-    if (doc.storagePath && fs.existsSync(doc.storagePath)) {
-      const downloadFilename = doc.originalName || doc.fileName || `${doc.id}_document${path.extname(doc.storagePath)}`;
-      return res.download(doc.storagePath, downloadFilename);
+    // Serve the actual uploaded file from storage; never return a dummy/synthetic preview
+    const hasStoredFile = Boolean(doc.storagePath && fs.existsSync(doc.storagePath));
+    if (!hasStoredFile) {
+      return res.status(404).json({
+        success: false,
+        code: "FILE_NOT_FOUND",
+        message: "The uploaded file for this document is missing or no longer accessible in storage."
+      });
     }
 
-    // Fallback: Generate official controlled document text extract
-    const fileContent = `=====================================================
-C-DAC QUALITY MANAGEMENT SYSTEM (QMS)
-CONTROLLED DOCUMENT RECORD
-=====================================================
-Document ID:     ${doc.id}
-Title:           ${doc.name || doc.title}
-Type:            ${doc.type}
-Process:         ${doc.process}
-Course Coord.:   ${doc.owner}
-Current Version: v${doc.version}
-Status:          ${doc.status}
-Last Updated:    ${doc.updated} by ${doc.updatedBy}
+    const downloadFilename = doc.originalName || doc.fileName || `${doc.id}_document${path.extname(doc.storagePath)}`;
+    const inlineRequested = req.query?.inline === "true" || req.query?.mode === "view";
 
-SUMMARY & PURPOSE:
-${doc.description || "Official QMS document specification."}
-${doc.content ? `\nTEMPLATE SPECIFICATION & CONTENT:\n${doc.content}\n` : ""}
-VERSION HISTORY:
-${(doc.versions || []).map((v) => ` - v${v.version} (${v.date}) by ${v.author} [${v.status}]: ${v.notes || "No notes"}`).join("\n")}
+    if (inlineRequested) {
+      const ext = path.extname(doc.storagePath || downloadFilename).toLowerCase();
+      const resolvedMime = doc.mimeType || MIME_BY_EXT[ext] || "application/octet-stream";
+      const safeName = downloadFilename.replace(/["\r\n]/g, "_");
+      res.setHeader("Content-Type", resolvedMime);
+      res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+      return res.sendFile(path.resolve(doc.storagePath));
+    }
 
-=====================================================
-This is a computer-generated controlled document extract.
-Quality Assurance & Compliance Division - C-DAC
-=====================================================`;
-
-    res.setHeader("Content-Type", "text/plain");
-    res.setHeader("Content-Disposition", `attachment; filename="${doc.id}_${(doc.name || "document").replace(/\s+/g, "_")}.txt"`);
-    res.send(fileContent);
+    return res.download(doc.storagePath, downloadFilename);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -705,13 +741,16 @@ export const deleteDocument = async (req, res) => {
     if (!requireDbConnection(res, "Database connection unavailable. Cannot delete document.")) return;
 
     const userName = req.user?.name || "Admin";
-    const deletedDoc = await Document.findOneAndDelete({ id: req.params.id }).lean();
+    const idQuery = mongoose.isValidObjectId(req.params.id)
+      ? { $or: [{ id: req.params.id }, { _id: req.params.id }] }
+      : { id: req.params.id };
+    const deletedDoc = await Document.findOneAndDelete(idQuery).lean();
     if (!deletedDoc) {
       return res.status(404).json({ success: false, message: "Document not found in database" });
     }
 
     if (deletedDoc.storagePath && fs.existsSync(deletedDoc.storagePath)) {
-      try { fs.unlinkSync(deletedDoc.storagePath); } catch (e) {}
+      try { fs.unlinkSync(deletedDoc.storagePath); } catch (e) { }
     }
 
     await recordActivity({

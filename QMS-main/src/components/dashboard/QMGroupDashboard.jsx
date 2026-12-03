@@ -126,16 +126,14 @@ export default function QMGroupDashboard() {
               <thead>
                 <tr>
                   <th>Document Record</th>
-                  <th>Version</th>
                   <th>Modifier / Author</th>
-                  <th>Timestamp</th>
                   <th>Review Status</th>
                 </tr>
               </thead>
               <tbody>
                 {auditTrailRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={5} style={{ textAlign: "center", color: "#64748b", padding: "20px" }}>
+                    <td colSpan={3} style={{ textAlign: "center", color: "#64748b", padding: "20px" }}>
                       No audit trails recorded yet.
                     </td>
                   </tr>
@@ -144,11 +142,8 @@ export default function QMGroupDashboard() {
                     <tr key={`${rec.docId}-${idx}`}>
                       <td>
                         <strong>{rec.docName}</strong>
-                        <div style={{ fontSize: "11px", color: "#64748b" }}>ID: {rec.docId}</div>
                       </td>
-                      <td><span className="badge badge-neutral">{rec.version}</span></td>
                       <td>{rec.author || "System"}</td>
-                      <td style={{ fontSize: "12px", color: "#475569" }}>{rec.date}</td>
                       <td><StatusBadge status={rec.status || "Approved"} /></td>
                     </tr>
                   ))
@@ -180,7 +175,17 @@ export default function QMGroupDashboard() {
                 <strong style={{ display: "block", fontSize: "13px", color: "#0f172a" }}>Course Coordinators</strong>
                 <span style={{ fontSize: "11px", color: "#64748b" }}>Process Owners managing documentation</span>
               </div>
-              <span className="badge badge-info" style={{ fontWeight: 600 }}>{courseCoordinatorsCount} Registered</span>
+              <span
+                style={{
+                  fontFamily: "inherit",
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  color: "#050B3B",
+                  whiteSpace: "nowrap"
+                }}
+              >
+                {courseCoordinatorsCount} Registered
+              </span>
             </div>
 
             <div
@@ -198,7 +203,17 @@ export default function QMGroupDashboard() {
                 <strong style={{ display: "block", fontSize: "13px", color: "#0f172a" }}>Pending Quality Reviews</strong>
                 <span style={{ fontSize: "11px", color: "#64748b" }}>Documents awaiting review or comments</span>
               </div>
-              <span className="badge badge-warning" style={{ fontWeight: 600 }}>{pendingReviews} Documents</span>
+              <span
+                style={{
+                  fontFamily: "inherit",
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  color: "#050B3B",
+                  whiteSpace: "nowrap"
+                }}
+              >
+                {pendingReviews} Documents
+              </span>
             </div>
 
             <div
@@ -216,7 +231,15 @@ export default function QMGroupDashboard() {
                 <strong style={{ display: "block", fontSize: "13px", color: "#166534" }}>Ready to Share with Coordinators</strong>
                 <span style={{ fontSize: "11px", color: "#15803d" }}>Audits & MRMs approved by Trust Head</span>
               </div>
-              <span className="badge badge-success" style={{ fontWeight: 600 }}>
+              <span
+                style={{
+                  fontFamily: "inherit",
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  color: "#166534",
+                  whiteSpace: "nowrap"
+                }}
+              >
                 {readyToShareMRMs.length + readyToShareAudits.length} Items Ready
               </span>
             </div>

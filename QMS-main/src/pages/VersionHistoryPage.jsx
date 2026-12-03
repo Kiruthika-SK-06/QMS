@@ -495,8 +495,9 @@ export default function VersionHistoryPage() {
                           >
                             {isInternal ? "Internal Audit" : isExternal ? "External Audit" : "System Function"}
                           </span>
-                          <strong style={{ fontSize: "12.5px", color: "var(--ink)", letterSpacing: "-0.2px" }}>{event.auditId}</strong>
-                          <span style={{ fontSize: "11px", color: "var(--muted)", wordBreak: "break-word", lineHeight: 1.3 }}>{event.auditTitle}</span>
+                          <strong style={{ fontSize: "12.5px", color: "var(--ink)", wordBreak: "break-word", lineHeight: 1.35 }}>
+                            {event.auditTitle}
+                          </strong>
                         </div>
                       </td>
 

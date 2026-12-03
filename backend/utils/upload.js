@@ -29,16 +29,18 @@ const storage = multer.diskStorage({
   }
 });
 
-// Allowed file types: PDF, Word, Excel, Images, Text
-const fileFilter = (req, file, cb) => {
-  const allowedExtensions = /pdf|doc|docx|xls|xlsx|ppt|pptx|txt|rtf|csv|png|jpg|jpeg/i;
-  const extname = allowedExtensions.test(path.extname(file.originalname).toLowerCase());
-  const mimetype = file.mimetype;
+// Allowed file types: PDF, Word, Excel, PowerPoint, Images, Text
+const ALLOWED_EXTENSIONS = /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|txt|rtf|csv|png|jpe?g)$/i;
 
-  if (extname || mimetype) {
+const fileFilter = (req, file, cb) => {
+  const extname = ALLOWED_EXTENSIONS.test(path.extname(file.originalname || "").toLowerCase());
+
+  if (extname) {
     return cb(null, true);
   }
-  cb(new Error("File format not supported. Please upload PDF, Word, Excel, or image files."));
+  const err = new Error("Unsupported file format. Please upload PDF, Word, Excel, PowerPoint, text, CSV, or image files.");
+  err.statusCode = 400;
+  cb(err);
 };
 
 export const upload = multer({

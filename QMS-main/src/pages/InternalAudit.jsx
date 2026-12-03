@@ -99,25 +99,21 @@ export default function InternalAudit() {
     customAuditee: ""
   });
 
-  // Action remarks/inputs
-  const [confirmRemarks, setConfirmRemarks] = useState("Audit schedule approved and authorized for execution.");
+  // Action remarks/inputs (filled manually, never pre-populated)
+  const [confirmRemarks, setConfirmRemarks] = useState("");
   const [noticingSheetData, setNoticingSheetData] = useState({
     summary: "",
-    clause: "ISO 9001:2015 Clause 8.5.1",
+    clause: "",
     ncDescription: "",
     targetDate: ""
   });
-  const [ncDocsRemarks, setNcDocsRemarks] = useState(
-    "Noticing Sheet reviewed. Formal Non-Conformance notice issued. Auditee requested to submit Root Cause Analysis and Corrective Action Plan."
-  );
+  const [ncDocsRemarks, setNcDocsRemarks] = useState("");
   const [auditeeClosureData, setAuditeeClosureData] = useState({
     rootCause: "",
     correctiveAction: "",
-    evidenceFileName: "CAPA_Evidence_Signed.pdf"
+    evidenceFileName: ""
   });
-  const [finalCloseRemarks, setFinalCloseRemarks] = useState(
-    "Corrective action verified and found fully conforming with ISO 9001:2015. Audit officially closed."
-  );
+  const [finalCloseRemarks, setFinalCloseRemarks] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
 
@@ -332,7 +328,7 @@ export default function InternalAudit() {
       setNoticingSheetAudit(null);
       setNoticingSheetData({
         summary: "",
-        clause: "ISO 9001:2015 Clause 8.5.1",
+        clause: "",
         ncDescription: "",
         targetDate: ""
       });
@@ -372,9 +368,9 @@ export default function InternalAudit() {
     const actorRole = isAuditor ? "Internal Auditor" : "Course Coordinator";
     const actorName = currentUser?.name || (isAuditor ? audit.internalAuditor?.name : audit.internalAuditee?.name) || "Course Coordinator";
     const payload = {
-      rootCause: auditeeClosureData.rootCause || "Operational procedure delay addressed and non-conformance closed.",
+      rootCause: auditeeClosureData.rootCause,
       correctiveAction: auditeeClosureData.correctiveAction,
-      evidenceFileName: auditeeClosureData.evidenceFileName || "CAPA_Evidence_Signed.pdf",
+      evidenceFileName: auditeeClosureData.evidenceFileName,
       closedBy: `${actorName} (${actorRole})`
     };
 
@@ -383,7 +379,7 @@ export default function InternalAudit() {
       await submitAuditeeClosure(audit.id, payload);
 
       setAuditeeCloseAudit(null);
-      setAuditeeClosureData({ rootCause: "", correctiveAction: "", evidenceFileName: "CAPA_Evidence_Signed.pdf" });
+      setAuditeeClosureData({ rootCause: "", correctiveAction: "", evidenceFileName: "" });
 
       showToast(`Audit process closed and passed to QMS Coordinator for final sign-off!`);
     } catch (err) {
@@ -690,19 +686,8 @@ export default function InternalAudit() {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px", gap: "12px", flexWrap: "wrap" }}>
         <div>
           <h1 style={{ margin: 0, fontSize: "20px", fontWeight: "700", color: "#0f2233" }}>
-            {isAuditee
-              ? "Internal Quality Audits (Course Department)"
-              : isAuditor
-              ? "Internal Quality Audit Inspections"
-              : "Internal Quality Audit"}
+            Internal Audit
           </h1>
-          <p style={{ margin: "4px 0 0 0", fontSize: "13px", color: "#64748b" }}>
-            {isAuditee
-              ? "Monitor scheduled audits for your course process, review non-conformance findings, and submit corrective actions (CAPA)."
-              : isAuditor
-              ? "Conduct audits, record objective evidence, submit Noticing Sheets, and verify closed non-conformances."
-              : "Manage ISO 9001:2015 internal quality audits, schedule authorizations, and non-conformance resolutions."}
-          </p>
         </div>
 
         {isQMS && (
@@ -729,7 +714,6 @@ export default function InternalAudit() {
           progress={88}
           tone="blue"
           direction="up"
-          hint="All registered IQA cycles"
           onClick={() => setFilterStatus("all")}
         />
 
@@ -739,7 +723,6 @@ export default function InternalAudit() {
           progress={70}
           tone="teal"
           direction="up"
-          hint="Currently under active audit"
           onClick={() => setFilterStatus("in_progress")}
         />
 
@@ -749,7 +732,6 @@ export default function InternalAudit() {
           progress={50}
           tone="dark"
           direction="down"
-          hint={isAuditor ? "Awaiting your Noticing Sheet" : isAuditee ? "Awaiting your CAPA" : isTrustHead ? "Awaiting your approval" : "Awaiting review"}
           onClick={() => setFilterStatus("pending")}
         />
       </div>
@@ -829,7 +811,7 @@ export default function InternalAudit() {
           </colgroup>
           <thead>
             <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", color: "#475569", fontWeight: "600", height: "42px" }}>
-              <th style={{ padding: "10px 12px", width: "20%", boxSizing: "border-box" }}>Audit Ref & Process</th>
+              <th style={{ padding: "10px 12px", width: "20%", boxSizing: "border-box" }}>Audit Ref</th>
               <th style={{ padding: "10px 12px", width: "10%", boxSizing: "border-box" }}>Date</th>
               <th style={{ padding: "10px 12px", width: "14%", boxSizing: "border-box" }}>Internal Auditor</th>
               <th style={{ padding: "10px 12px", width: "14%", boxSizing: "border-box" }}>Internal Auditee</th>
@@ -853,16 +835,12 @@ export default function InternalAudit() {
                     onMouseEnter={(e) => (e.currentTarget.style.background = "#f8fafc")}
                     onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
                   >
-                    {/* 1. Audit Ref & Process */}
+                    {/* 1. Audit Ref */}
                     <td style={{ padding: "8px 12px", verticalAlign: "middle", boxSizing: "border-box", overflow: "hidden" }}>
-                      <span style={{ fontFamily: "'Roboto Mono', monospace", fontWeight: "700", fontSize: "11px", color: "var(--navy)", background: "#edf4fa", padding: "1px 6px", borderRadius: "4px", display: "inline-block" }}>
-                        {audit.id}
-                      </span>
                       <strong
                         style={{
                           display: "block",
                           color: "#0f172a",
-                          marginTop: "2px",
                           fontSize: "12.5px",
                           whiteSpace: "nowrap",
                           overflow: "hidden",
@@ -1181,7 +1159,7 @@ export default function InternalAudit() {
           ========================================================================= */}
       {confirmingAudit && (
         <Modal
-          title={`Confirm Audit Schedule: ${confirmingAudit.id}`}
+          title="Confirm Audit Schedule"
           onClose={() => setConfirmingAudit(null)}
           maxWidth="540px"
         >
@@ -1196,6 +1174,7 @@ export default function InternalAudit() {
               </span>
               <textarea
                 rows={2}
+                placeholder="Enter authorization remarks..."
                 value={confirmRemarks}
                 onChange={(e) => setConfirmRemarks(e.target.value)}
                 style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "12px" }}
@@ -1220,7 +1199,7 @@ export default function InternalAudit() {
           ========================================================================= */}
       {shareScheduleAudit && (
         <Modal
-          title={`Share Audit Schedule: ${shareScheduleAudit.id}`}
+          title="Share Audit Schedule"
           onClose={() => setShareScheduleAudit(null)}
           maxWidth="560px"
         >
@@ -1228,10 +1207,6 @@ export default function InternalAudit() {
             <div style={{ padding: "10px 12px", background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: "6px", fontSize: "12.5px", color: "#166534" }}>
               <strong>Schedule Approved by Trust Head:</strong> Trust Head has ratified the schedule for <strong>{shareScheduleAudit.process}</strong> ({shareScheduleAudit.scheduledDate}).
             </div>
-
-            <p style={{ margin: "2px 0 0 0", fontSize: "13px", color: "#334155" }}>
-              Click below to officially share the audit schedule document with all required stakeholders. Once shared, the Internal Auditor is authorized to begin the audit.
-            </p>
 
             <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "6px", padding: "10px 12px" }}>
               <strong style={{ fontSize: "12px", color: "#0f172a", display: "block", marginBottom: "6px" }}>Stakeholder Recipients:</strong>
@@ -1281,7 +1256,7 @@ export default function InternalAudit() {
           ========================================================================= */}
       {noticingSheetAudit && (
         <Modal
-          title={`Submit Noticing Sheet: ${noticingSheetAudit.id}`}
+          title="Submit Noticing Sheet"
           onClose={() => setNoticingSheetAudit(null)}
           maxWidth="620px"
         >
@@ -1294,6 +1269,7 @@ export default function InternalAudit() {
                   </span>
                   <input
                     type="text"
+                    placeholder="e.g. ISO 9001:2015 Clause 8.5.1"
                     value={noticingSheetData.clause}
                     onChange={(e) => setNoticingSheetData({ ...noticingSheetData, clause: e.target.value })}
                     style={{ width: "100%", padding: "5px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "12px" }}
@@ -1365,7 +1341,7 @@ export default function InternalAudit() {
           ========================================================================= */}
       {ncDocsAudit && (
         <Modal
-          title={`Review & Share NC Docs: ${ncDocsAudit.id}`}
+          title="Review & Share NC Docs"
           onClose={() => setNcDocsAudit(null)}
           maxWidth="560px"
         >
@@ -1380,6 +1356,7 @@ export default function InternalAudit() {
               </span>
               <textarea
                 rows={2}
+                placeholder="Enter directive and CAPA remarks for auditee..."
                 value={ncDocsRemarks}
                 onChange={(e) => setNcDocsRemarks(e.target.value)}
                 style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "12px" }}
@@ -1404,20 +1381,12 @@ export default function InternalAudit() {
           ========================================================================= */}
       {auditeeCloseAudit && (
         <Modal
-          title={`Close Audit Process: ${auditeeCloseAudit.id}`}
+          title="Close Audit Process"
           onClose={() => setAuditeeCloseAudit(null)}
           maxWidth="620px"
         >
           <form onSubmit={handleAuditeeCloseSubmit}>
-            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-              <div style={{ padding: "6px 10px", background: "#f0fdf4", borderRadius: "6px", border: "1px solid #bbf7d0", fontSize: "11.5px", color: "#166534" }}>
-                <strong>Close Process & Record CAPA:</strong> Document the Root Cause Analysis, Corrective Action Plan (CAPA), and verification evidence to close this audit process and pass it to QMS Coordinator for final sign-off.
-              </div>
-
-              <div style={{ padding: "6px 10px", background: "#fef3c7", borderRadius: "6px", border: "1px solid #fde68a", fontSize: "11.5px", color: "#92400e" }}>
-                <strong>NC Finding:</strong> {auditeeCloseAudit.noticingSheet?.findings?.[0]?.description || auditeeCloseAudit.ncDocs?.remarks || "Documentation record gap."}
-              </div>
-
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
                 <label>
                   <span style={{ display: "block", marginBottom: "2px", fontWeight: "600", fontSize: "11.5px", color: "#334155" }}>
@@ -1435,13 +1404,14 @@ export default function InternalAudit() {
 
                 <label>
                   <span style={{ display: "block", marginBottom: "2px", fontWeight: "600", fontSize: "11.5px", color: "#334155" }}>
-                    Evidence Attached
+                    Evidence Document / Reference
                   </span>
                   <input
                     type="text"
-                    readOnly
+                    placeholder="Enter evidence filename or reference..."
                     value={auditeeClosureData.evidenceFileName}
-                    style={{ width: "100%", padding: "5px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#f8fafc", fontSize: "12px" }}
+                    onChange={(e) => setAuditeeClosureData({ ...auditeeClosureData, evidenceFileName: e.target.value })}
+                    style={{ width: "100%", padding: "5px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "12px" }}
                   />
                 </label>
               </div>
@@ -1484,7 +1454,7 @@ export default function InternalAudit() {
           ========================================================================= */}
       {finalCloseAuditItem && (
         <Modal
-          title={`Final Close Audit: ${finalCloseAuditItem.id}`}
+          title="Final Close Audit"
           onClose={() => setFinalCloseAuditItem(null)}
           maxWidth="560px"
         >
@@ -1499,6 +1469,7 @@ export default function InternalAudit() {
               </span>
               <textarea
                 rows={2}
+                placeholder="Enter final verification & closure remarks..."
                 value={finalCloseRemarks}
                 onChange={(e) => setFinalCloseRemarks(e.target.value)}
                 style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "12px" }}
@@ -1523,7 +1494,7 @@ export default function InternalAudit() {
           ========================================================================= */}
       {viewingAudit && (
         <Modal
-          title={`Audit Details: ${viewingAudit.id}`}
+          title="Audit Details"
           onClose={() => setViewingAudit(null)}
           maxWidth="600px"
         >

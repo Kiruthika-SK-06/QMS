@@ -1,10 +1,20 @@
 import React from "react";
-import { Download } from "lucide-react";
+import { Eye } from "lucide-react";
 import StatusBadge from "../common/StatusBadge";
 import { useApp } from "../../context/AppContext";
 
 export default function VersionHistory({ versions = [], docId }) {
-  const { downloadDocument } = useApp();
+  const { fetchDocumentFile } = useApp();
+
+  const handleViewVersion = async () => {
+    try {
+      const file = await fetchDocumentFile(docId, { inline: true });
+      window.open(file.url, "_blank", "noopener,noreferrer");
+      setTimeout(() => URL.revokeObjectURL(file.url), 60000);
+    } catch (err) {
+      alert(err.message || "The uploaded document file is unavailable or missing.");
+    }
+  };
 
   return (
     <div className="version-list">
@@ -23,10 +33,10 @@ export default function VersionHistory({ versions = [], docId }) {
             <button
               type="button"
               className="row-action"
-              onClick={() => downloadDocument(docId)}
+              onClick={handleViewVersion}
               style={{ cursor: "pointer" }}
             >
-              <Download size={15} /> View
+              <Eye size={15} /> View
             </button>
           )}
         </div>

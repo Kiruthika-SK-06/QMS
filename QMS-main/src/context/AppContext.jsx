@@ -791,6 +791,10 @@ export function AppProvider({ children }) {
     }
   };
 
+  const downloadExternalAuditNCDoc = (id) => {
+    return externalAuditService.downloadNCDocument(id, token);
+  };
+
   const closeCourseCoordinatorNC = async (id, resolutionData = {}) => {
     try {
       return await executeSyncedMutation("externalAudit", "NC_CLOSED", async () => {
@@ -933,6 +937,10 @@ export function AppProvider({ children }) {
     return documentService.downloadDocument(id, token);
   };
 
+  const fetchDocumentFile = (id, options = { inline: true }) => {
+    return documentService.fetchDocumentFile(id, options, token);
+  };
+
   const deleteDocument = async (id) => {
     try {
       await executeSyncedMutation("document", "DELETED", async () => {
@@ -1013,6 +1021,7 @@ export function AppProvider({ children }) {
         logExternalAuditSchedule,
         shareExternalAuditSchedule,
         uploadExternalAuditNCDocs,
+        downloadExternalAuditNCDoc,
         closeCourseCoordinatorNC,
         closeExternalAuditProcess,
         activities,
@@ -1049,6 +1058,7 @@ export function AppProvider({ children }) {
         addVersion,
         updateDocumentStatus,
         downloadDocument,
+        fetchDocumentFile,
         dashboardStats,
         waveDatasets,
         markNotificationRead,
